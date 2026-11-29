@@ -1,5 +1,25 @@
 # Changelog
 
+## v8.0.5 — 2026-11-29
+
+Review loop: severity decides what is fixed in the run. Ten cycles of a production project (2026-11-27…29) ran 27 fresh code reviews; 18 of them had nothing above Minor, and after 6 of those the orchestrator still sent a fix round and another fresh review of 15–30 minutes. One cycle ran six fresh reviews, the last three after "PASS — no findings". Nothing mechanical forced it — the reviewer gate checks once, at `apd pipeline reviewer` — the texts did. The guide defined dispositions for adversarial findings only, and "accept = real and in scope → fix via builder" took in every Minor of the code reviewer; it called a fresh reviewer after every fix the normal state; it sent the supervisor to check the adversarial fixes while `workflow.md` asked for a re-review before it; the reviewer template said "Minor (consider fixing)" and never said what PASS WITH FIXES means.
+
+The guide (CC and Codex), `workflow.md` and both code-reviewer templates now say the same:
+
+- Critical and Important are fixed in the run. A finding that breaks an acceptance criterion or a declared regression-surface item is Important whatever its label. On Codex: `[CRITICAL]`/`[HIGH]` fixed, `[MEDIUM]`/`[LOW]` spun off.
+- A Minor is spun off, not fixed in the run. "Cheap to fix now" is not a reason: the fix is cheap, the review it owes is not.
+- A verdict with nothing above Minor ends the code review. A re-review is owed only by the fix of a Critical or an Important; the reviewer gate is advanced once.
+- After the adversarial fixes the supervisor is the check — no code review in between, unless a fix reached a file outside `.reviewed-files` with more than a test or a few lines. Codex has no supervisor: there the one re-review is that check.
+- PASS = nothing above Minor · PASS WITH FIXES = at least one Important, no Critical · FAIL = at least one Critical.
+
+`apd pipeline spinoff-finding` accepts a closed code review (`reviewer.done`) as the review on record, so the code reviewer's Minor has a record before any adversarial pass; before, the command refused it and orchestrators wrote `deferred-tasks.md` by hand. Such an entry carries `**Source:** code review`. Every new entry's status reads `deferred (accepted, not fixed in this run)` and its seed label `why deferred + follow-up task` — a spinoff is no longer only the record of an out-of-scope finding.
+
+Existing projects: the guide arrives with the plugin; `workflow.md` and the code reviewer through the shipped-copy merge at session start (simulated on that project's customised reviewer: a clean merge, its local lines kept).
+
+Proof: test-codex-adapter §161, 12 rows, all red on v8.0.4; 23 mutations, all caught. Two §151/§152 fixtures took "the previous shipped reviewer text" by its position in the registry and broke on this change; they now choose the base by content. Suite 3432 → 3444 under bash 5 and `/bin/bash` 3.2; test-system 36/0; ubuntu:24.04 non-root: the same failing set as v8.0.4, §161 green.
+
+**Stated limits.** Guidance, not a gate: nothing refuses a fix round after a clean verdict or a code review before the supervisor. A project's own rules (orchestrator memories, lessons) that ask for a fresh review after every change keep applying until the project changes them.
+
 ## v8.0.4 — 2026-11-21
 
 Fix: a fresh code reviewer dispatched together with a continued one was not recorded. The first real cycle that used review resume (shadow) sent the SendMessage to the stopped reviewer and the dispatch of the fresh reviewer in one message. `track-agent` took the continued reviewer's `resume` line as "a code reviewer already running" and refused the fresh one's start (`parallel-same-agent`, `elapsed=0s`). SubagentStart is post-spawn, so the agent ran its 24 minutes anyway, unrecorded; the reviewer gate did not count it and another fresh pass was needed — one review and one budget slot lost.
