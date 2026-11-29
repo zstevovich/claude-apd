@@ -45,6 +45,8 @@ Read the file list in `.apd/pipeline/.reviewed-files`. `pipeline-advance` writes
 5. **Regressions** — does the change break existing functionality?
 6. **Spec traceability** — verify `@trace R*` markers in test files cover all acceptance criteria from `.apd/pipeline/spec-card.md`. Flag missing markers as Critical.
 
+**Severity decides what happens to a finding.** The orchestrator fixes Critical and Important in this run and records Minor for a later task. So a finding that breaks an acceptance criterion (`R*`) or a declared regression-surface item (`RS*`) is at least Important, never Minor.
+
 ## What NOT to do
 
 - Do NOT suggest style changes or refactoring outside scope
@@ -65,11 +67,13 @@ Report findings as a numbered list:
 ### Important (should fix)
 1. [file:line] Description of the risk
 
-### Minor (consider fixing)
+### Minor (recorded for a later task — not fixed in this run)
 1. [file:line] Description of the issue
 
 ### Verdict: PASS / PASS WITH FIXES / FAIL
 ```
+
+PASS = nothing above Minor · PASS WITH FIXES = at least one Important, no Critical · FAIL = at least one Critical.
 
 If no issues found: `### Verdict: PASS — no issues found`
 

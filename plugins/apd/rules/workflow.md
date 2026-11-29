@@ -49,7 +49,16 @@
    ↓
 6. DISPATCH REVIEWER AGENT — opus/max, read-only, finds bugs
    → bash .claude/bin/apd pipeline reviewer (after reviewer completes)
-   → If reviewer finds critical issues → dispatch builder to fix → re-review
+   → Critical or Important → dispatch builder to fix → ONE re-review (fresh, or
+     the continued reviewer under APD_REVIEW_RESUME). A finding that breaks an
+     R-criterion or a declared RS item is Important whatever its label.
+   → Minor → not fixed in this run: `bash .claude/bin/apd pipeline spinoff-finding
+     <id> "<what + follow-up>"` once the review is closed. A verdict with no
+     Critical and no Important ENDS the code review — advance the reviewer gate if
+     it is still open (never a second time), no further fix round, no further
+     reviewer. "Cheap to fix now" is not a reason: the review
+     that fix owes is not cheap.
+   → Verdicts: PASS = nothing above Minor · PASS WITH FIXES = at least one Important, no Critical · FAIL = at least one Critical
    ↓
 6b. DISPATCH ADVERSARIAL REVIEWER (Full mode only)
    → ORDER GATE: only after reviewer.done is signed AND .adversarial-pending exists.
@@ -71,7 +80,8 @@
      gets a `Status:` field — `active` (real defect) or `self-dismissed`
      (reviewer concluded inline it's not actionable, with `Note:` reason).
    → Orchestrator processes each finding. Three dispositions — accept / dismiss / SPINOFF:
-     - `active` in scope → accept (dispatch builder fix) or dismiss (with rationale).
+     - `active` in scope → accept (dispatch builder fix — Critical/Important
+       only; an accepted Minor is spun off) or dismiss (with rationale).
      - `self-dismissed` → copy reviewer's Note as rationale text.
      - **spinoff** — real BUT out of THIS task's declared scope (especially the
        ones that surface AT the cycle cap). Do NOT expand the task and do NOT
@@ -101,7 +111,10 @@
      to reviewer-self-dismissed with reviewer's Note inline). Common mistake:
      orchestrator finishes adversarial dispatch, jumps directly to verifier,
      hits v7.1 BLOCK. Saves 1-2 min by writing rationale BEFORE running verifier.
-   → If accepted findings → fix via builder → re-review
+   → Accepted Critical/Important → fix via builder. The SUPERVISOR (next step) is
+     the check of those fixes — no code review in between, unless a fix reached
+     a file outside `.reviewed-files` with more than a test or a few lines.
+     Accepted Minor → spinoff, not fixed in this run.
    → Lean mode skips this step — see "Lean vs Full" below
    ↓
 6b. SUPERVISION (v6.30 — Full mode, on EVERY profile since v7.0; inert on the Codex runtime)
@@ -127,7 +140,7 @@
      not count it in T, do not dispatch a builder for it. Before v7.1 those
      notes were filed as findings — SUPERVISION:8:7:1 on one task, seven
      spinoffs and a second supervisor pass for zero behaviour change.
-     Accepted → builder fix → ONE re-check (cap: 2 completed passes; an exhausted dispatch doesn't count).
+     Accepted Critical/Important → builder fix → ONE re-check (cap: 2 completed passes; an exhausted dispatch doesn't count). Accepted Minor → spinoff.
    → NO spec-card opt-out (by design). Ways out: reset, or switch profile BEFORE spec.
    → Rollout: verifier WARNS now; becomes a hard BLOCK in a future release.
    ↓

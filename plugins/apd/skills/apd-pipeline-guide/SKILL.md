@@ -180,12 +180,15 @@ September runs that grew in flight ran five to eight hours.
 
 ## Finding dispositions — accept / dismiss / SPINOFF
 
-Every adversarial finding gets one of three dispositions:
+Every adversarial finding gets one of three dispositions (the code reviewer's
+findings take the same three):
 
-- **accept** — real AND in this task's scope (and within the cycle cap) → fix via builder.
+- **accept** — real AND in this task's scope. Critical or important → fix via
+  builder; an accepted minor finding is spun off, not fixed in this run (next
+  section).
 - **dismiss** — not a real defect → rationale ≥40 chars.
 - **spinoff** — real BUT out of THIS task's declared scope (often the ones that
-  surface at the cycle cap). Do NOT expand the task, do NOT cram it into this
+  surface at the cycle cap), or a minor finding. Do NOT expand the task, do NOT cram it into this
   commit, and **NEVER disable APD to land it**. Record it as a follow-up task
   seed and continue in scope:
 
@@ -220,6 +223,33 @@ apd pipeline show lessons
 
 Write the rule, not the patch, and not one per finding — a file past ~20 entries
 gets skimmed rather than read. `apd-finish` asks this again at the end of the run.
+
+## When a review ends — severity decides what is fixed now
+
+Applies to the code reviewer's findings and to the adversarial pass alike.
+
+- **Fixed in this run:** `[CRITICAL]` and `[HIGH]` (adversarial: critical and
+  important). A finding that breaks an acceptance criterion (`R<n>`) or a
+  declared regression-surface item (`RS<n>`) is `[HIGH]` whatever label it came
+  with.
+- **`[MEDIUM]` and `[LOW]` (adversarial: minor) — not fixed in this run.** Record
+  each and move on: `apd pipeline spinoff-finding <id> "<what + the follow-up>"`
+  (accepted once the code review is closed — `apd_advance_pipeline('reviewer')`
+  — or an adversarial pass is on record). "It is cheap to fix now" is not a
+  reason: the fix is cheap, the review it owes is not, and the fix of a small
+  finding is where the next one comes from.
+- **A review with nothing above `[MEDIUM]` ends the code review.** If the
+  reviewer gate is still open, advance it — a gate already advanced is not
+  advanced again — and go on: no further fix round and no further reviewer for
+  that report.
+- **A re-review is owed only by the fix of a `[CRITICAL]` or `[HIGH]`**, from
+  the code reviewer or the adversarial pass: one code reviewer checks it, and
+  its own small findings follow the rule above. Codex has no supervisor, so
+  this one review is the check of the adversarial fixes.
+
+Measured on one production project (Claude Code, 10 cycles, 2026-11): 27 fresh
+code reviews, 18 of them with nothing above Minor — and after 6 of those another
+fix round and another fresh review of 15–30 minutes anyway.
 
 ## Reading pipeline state
 

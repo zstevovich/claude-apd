@@ -34,6 +34,11 @@ Structured list of findings with severity tags:
 For each finding include: file path, line range, symptom, and suggested fix
 (one line). If nothing is wrong, say so explicitly — do not pad.
 
+A finding that breaks an acceptance criterion (`R*`) or a declared
+regression-surface item (`RS*`) is at least `[HIGH]`. The orchestrator fixes
+`[CRITICAL]` and `[HIGH]` in this run and records the rest for a later task, so
+the tag decides what happens to the finding.
+
 ## FORBIDDEN
 
 - **NEVER commit changes** — git add, git commit, git push are FORBIDDEN.

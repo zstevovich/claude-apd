@@ -179,12 +179,14 @@ September runs that grew in flight ran five to eight hours.
 
 ## Finding dispositions — accept / dismiss / SPINOFF
 
-Every adversarial finding gets one of three dispositions:
+Every adversarial finding gets one of three dispositions (the code reviewer's
+and the supervisor's findings take the same three):
 
-- **accept** — real AND in this task's scope (and within the cycle cap) → fix via builder.
+- **accept** — real AND in this task's scope. Critical or Important → fix via
+  builder; an accepted Minor is spun off, not fixed in this run (next section).
 - **dismiss** — not a real defect → rationale ≥40 chars.
 - **spinoff** — real BUT out of THIS task's declared scope (often the ones that
-  surface at the cycle cap). Do NOT expand the task, do NOT cram it into this
+  surface at the cycle cap), or a Minor. Do NOT expand the task, do NOT cram it into this
   commit, and **NEVER `apd toggle off` to land it** (that disables the whole
   enforcement layer). Record it as a follow-up task seed and continue in scope:
 
@@ -221,6 +223,40 @@ bash .claude/bin/apd pipeline show lessons
 Write the rule, not the patch, and not one per finding — a file past ~20 entries
 gets skimmed rather than read. `/apd-finish` asks this again at the end of the run.
 
+## When a review ends — severity decides what is fixed now
+
+Applies to every review in the run: the code reviewer, the adversarial pass
+and the supervisor.
+
+- **Fixed in this run:** Critical and Important findings. A finding that breaks
+  an acceptance criterion (`R<n>`) or a declared regression-surface item
+  (`RS<n>`) is Important whatever label it came with.
+- **Minor — not fixed in this run.** Record it and move on:
+  `bash .claude/bin/apd pipeline spinoff-finding <id> "<what + the follow-up>"`
+  (accepted once the code review is closed — `apd pipeline reviewer` — or an
+  adversarial or supervision pass is on record). "It is cheap to fix now" is not
+  a reason: the fix is cheap, the review it owes is not, and the fix of a Minor
+  is where the next Minor comes from.
+- **A verdict with no Critical and no Important ends the code review.** If the
+  reviewer gate is still open, advance it (`apd pipeline reviewer`) — a gate
+  already advanced is not advanced again — and go on: no further fix round and
+  no further reviewer for that verdict. The verdicts mean, here and in the reviewer
+  template: PASS = nothing above Minor · PASS WITH FIXES = at least one Important, no Critical · FAIL = at least one Critical.
+- **A re-review is owed only by the fix of a Critical or an Important.** One
+  code reviewer checks it (fresh, or the continued one — "Re-review after a
+  fix" below); the Minor findings of that pass follow the rule above.
+- **After the adversarial fixes, the supervisor is the check.** The collateral
+  of those fixes is one of its charter questions, and its stop has to be the
+  last agent activity anyway (`supervision-not-final`), so a fresh code review
+  between the adversarial fixes and the supervisor checks the same thing twice.
+  Dispatch one only when a fix reached a file outside `.reviewed-files` with
+  more than a test or a few lines.
+
+Measured on one production project (10 cycles, 2026-11): 27 fresh code
+reviews, 18 of them with nothing above Minor — and after 6 of those another fix
+round and another fresh review of 15–30 minutes anyway. One cycle ran six fresh
+reviews; the last three came after a "PASS — no findings".
+
 ## Supervision contract (v6.30; topology fixed in v7.0)
 
 Full mode (adversarial ran) expects a **supervision pass over the FINAL diff**
@@ -233,7 +269,9 @@ stay comparable. Do not read a cheap profile as "supervision does not apply here
 It is inert on one axis only: `APD_RUNTIME=codex`, where the CC supervisor cannot
 be dispatched at all (the gate logs `supervision-not-applicable`).
 
-Sequence, AFTER all adversarial findings are triaged and fixed:
+Sequence, AFTER all adversarial findings are triaged and fixed — with no code
+review in between (the supervisor is the check of those fixes; see "When a
+review ends"):
 
 1. Dispatch: `Agent({ subagent_type: "supervisor", prompt: "Final review per charter" })`.
    The supervisor judges only: R-criteria still met by the final diff,
@@ -259,9 +297,10 @@ There is NO spec-card opt-out for this gate — by design. The ways out are
 
 ## Re-review after a fix — continue the same reviewer (opt-in)
 
-Off unless the project sets `APD_REVIEW_RESUME`. A fresh code reviewer after
-every fix re-reads the whole diff; the one that already reviewed it needs only
-what changed since. With the switch set:
+Off unless the project sets `APD_REVIEW_RESUME`. When a fix owes a re-review
+(the fix of a Critical or an Important — "When a review ends" above), a fresh
+code reviewer re-reads the whole diff; the one that already reviewed it needs
+only what changed since. With the switch set:
 
 1. The reviewer stops with findings. Dispatch the fix builder as usual — at
    that dispatch APD keeps a copy of what the reviewer looked at. It does so

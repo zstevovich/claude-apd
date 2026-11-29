@@ -18113,6 +18113,13 @@ printf 'PROJECT_NAME=efis\nAPD_VERSION=%s\nSTACK=php\nMODEL_PROFILE=eco\n' "$(ca
 cp "$APD_PLUGIN_ROOT/rules/workflow.md" "$G151_E/.claude/rules/workflow.md"
 sed 's/{{PROJECT_NAME}}/efis/g' "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md" > "$G151_E/.claude/agents/adversarial-reviewer.md"
 sed 's/{{PROJECT_NAME}}/efis/g' "$APD_PLUGIN_ROOT/templates/supervisor-template.md" > "$G151_E/.claude/agents/supervisor.md"
+_prevnoshell151() {  # the newest shipped code-reviewer text without the shell paragraph (ORDER = oldest first)
+    local _h _d="$APD_PLUGIN_ROOT/templates/shipped-history.d/cc-code-reviewer" _r=""
+    while IFS= read -r _h; do
+        [ -f "$_d/$_h.md" ] && ! grep -q 'Your shell does not write' "$_d/$_h.md" && _r="$_d/$_h.md"
+    done < "$_d/ORDER"
+    printf '%s' "$_r"
+}
 G151_PREV=""; _best=999999
 for _f in "$APD_PLUGIN_ROOT"/templates/shipped-history.d/cc-code-reviewer/*.md; do   # the earlier text nearest to today's, i.e. the previous release's
     _n=$(sed 's/^model:.*/model:/; s/^effort:.*/effort:/' "$APD_PLUGIN_ROOT/templates/reviewer-template.md" | diff - "$_f" | grep -c '^[<>]') || true
@@ -18158,7 +18165,13 @@ _c151 "a local edit inside the charter + a framework change elsewhere in it: mer
 G151_X="$G151_W/anc-conflict"; mkdir -p "$G151_X/.claude/agents" "$G151_X/.claude/rules"; ( cd "$G151_X" && git init -q . 2>/dev/null )
 cp "$G151_E/.claude/.apd-config" "$G151_X/.claude/.apd-config"; cp "$APD_PLUGIN_ROOT/rules/workflow.md" "$G151_X/.claude/rules/workflow.md"
 cp "$G151_E/.claude/agents/adversarial-reviewer.md" "$G151_E/.claude/agents/supervisor.md" "$G151_X/.claude/agents/"
-sed 's/{{PROJECT_NAME}}/efis/g; s/^model:$/model: claude-opus-5-5/; s/^effort:$/effort: max/' "$G151_PREV" \
+# The base is chosen by CONTENT, not by position: the newest earlier text that does
+# not carry the shell paragraph, which the framework inserted between the two lines
+# edited here. Taking "the previous release" broke this row on the first later
+# change to the template anywhere else (v8.0.5): the conflict it builds is a
+# property of that one change.
+G151_PREVSH=$(_prevnoshell151)
+sed 's/{{PROJECT_NAME}}/efis/g; s/^model:$/model: claude-opus-5-5/; s/^effort:$/effort: max/' "$G151_PREVSH" \
     | sed 's/^- \*\*NEVER edit or create project source files\*\*.*/- **NEVER edit or create project source files** (project wording, edited)./; s/^- \*\*NEVER add AI signatures\*\*.*/- **NEVER add AI signatures** (project wording, edited)./' > "$G151_X/.claude/agents/code-reviewer.md"
 cp "$G151_X/.claude/agents/code-reviewer.md" "$G151_W/x.before"
 G151_O=$( ( cd "$G151_X" && APD_PROJECT_DIR="$G151_X" bash "$APD_PLUGIN_ROOT/bin/core/apd-init" --quick 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g' )
@@ -18547,7 +18560,8 @@ cp "$APD_PLUGIN_ROOT/rules/workflow.md" "$G152_H/.claude/rules/workflow.md"
 sed 's/{{PROJECT_NAME}}/efis/g' "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md" > "$G152_H/.claude/agents/adversarial-reviewer.md"
 sed 's/{{PROJECT_NAME}}/efis/g' "$APD_PLUGIN_ROOT/templates/supervisor-template.md" > "$G152_H/.claude/agents/supervisor.md"
 # the previous reviewer text with an edit on the line next to the framework's change → a CONFLICT that leaves .new.md
-_prevtext152 cc-code-reviewer efis | sed 's/^- \*\*NEVER edit or create project source files\*\*.*/- **NEVER edit or create project source files** (project wording)./; s/^- \*\*NEVER add AI signatures\*\*.*/- **NEVER add AI signatures** (project wording)./' > "$G152_H/.claude/agents/code-reviewer.md"
+# (base by content, as in §151: the newest earlier text without the shell paragraph)
+sed "s/{{PROJECT_NAME}}/efis/g; s/^model:\$/model: claude-opus-5-5/; s/^effort:\$/effort: max/" "$(_prevnoshell151)" | sed 's/^- \*\*NEVER edit or create project source files\*\*.*/- **NEVER edit or create project source files** (project wording)./; s/^- \*\*NEVER add AI signatures\*\*.*/- **NEVER add AI signatures** (project wording)./' > "$G152_H/.claude/agents/code-reviewer.md"
 ( cd "$G152_H" && git add -A && git commit -qm base )
 printf 'older\n' > "$G152_H/.claude/agents/supervisor.md.bak.pre-v7.2.0"
 G152_O=$(_i152 "$G152_H")
@@ -20800,6 +20814,126 @@ else
     fail "SPEC, the judge's rows or the CHANGELOG entry is missing"; FAILS=$((FAILS + 1))
 fi
 rm -rf "$G160_T"
+
+# ═══════════════════════════════════════════════════════════════════
+# 161. When a review ends — severity decides what is fixed in the run (v8.0.5)
+#      Measured on a production project (10 cycles, 2026-11-27…29): 27 fresh
+#      code reviews, 18 with nothing above Minor, and after 6 of those another
+#      fix round + another fresh review anyway; one cycle ran six. The guide
+#      had no rule for the code reviewer's findings ("accept = real AND in
+#      scope → fix" swept every Minor in), called a fresh reviewer after every
+#      fix the normal state, and never said that the supervisor is the check
+#      of the adversarial fixes; workflow.md said "critical → fix" in step 6
+#      and "fix → re-review" before the supervisor in 6b; the reviewer template
+#      said "Minor (consider fixing)" and never defined PASS WITH FIXES.
+#      `spinoff-finding` refused a code-review Minor (no adversarial pass yet),
+#      so the rule had no record to point at. Each row below joins a sentence
+#      to the other three texts or to what the command does.
+# ═══════════════════════════════════════════════════════════════════
+section "161. When a review ends — severity decides what is fixed now (v8.0.5)"
+
+R161_GUIDE_CC="$REPO_ROOT/skills/apd-pipeline-guide/SKILL.md"
+R161_GUIDE_CDX="$APD_PLUGIN_ROOT/skills/apd-pipeline-guide/SKILL.md"
+R161_WF="$APD_PLUGIN_ROOT/rules/workflow.md"
+R161_TPL="$APD_PLUGIN_ROOT/templates/reviewer-template.md"
+R161_TPL_CDX="$APD_PLUGIN_ROOT/templates/codex/agents/code-reviewer.md"
+R161_ADV="$APD_PLUGIN_ROOT/bin/core/pipeline-advance"
+R161_VERD='PASS = nothing above Minor · PASS WITH FIXES = at least one Important, no Critical · FAIL = at least one Critical'
+_r161_flat() { tr '\n' ' ' < "$1" | tr -s ' '; }
+_r161() { if [ "$2" = "0" ]; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+
+# Both guides carry the rule, in the place an orchestrator reads before the
+# review starts (CC: before the supervision contract; Codex: before state reads).
+_rc=1
+if awk '/^## When a review ends/{a=NR} /^## Supervision contract/{b=NR} END{exit !(a && b && a<b)}' "$R161_GUIDE_CC" \
+   && awk '/^## When a review ends/{a=NR} /^## Reading pipeline state/{b=NR} END{exit !(a && b && a<b)}' "$R161_GUIDE_CDX"; then _rc=0; fi
+_r161 "guide (CC + Codex): a 'When a review ends' section before the supervision / state sections" $_rc
+
+# The verdicts are defined once and read the same in the three texts.
+_rc=0
+for _f in "$R161_GUIDE_CC" "$R161_WF" "$R161_TPL"; do grep -qF "$R161_VERD" "$_f" || _rc=1; done
+_r161 "verdicts PASS / PASS WITH FIXES / FAIL: the same definition in the guide, workflow.md and the reviewer template" $_rc
+
+# A verdict with nothing above Minor ends the review — in the guide and in workflow step 6.
+_rc=1
+_r161_flat "$R161_GUIDE_CC" | grep -q 'A verdict with no Critical and no Important ends the code review' \
+  && _r161_flat "$R161_WF" | grep -q 'A verdict with no Critical and no Important ENDS the code review' && _rc=0
+_r161 "guide + workflow step 6: a verdict with no Critical and no Important ends the code review" $_rc
+
+# Minor → spinoff, named as the command the code accepts (live rows below).
+_rc=1
+_r161_flat "$R161_GUIDE_CC" | grep -q 'Minor — not fixed in this run.* pipeline spinoff-finding .*(accepted once the code review is closed' \
+  && _r161_flat "$R161_GUIDE_CDX" | grep -q '`\[MEDIUM\]` and `\[LOW\]` (adversarial: minor) — not fixed in this run.* pipeline spinoff-finding .*(accepted once the code review is closed' \
+  && _r161_flat "$R161_WF" | grep -q 'Minor → not fixed in this run: `bash .claude/bin/apd pipeline spinoff-finding' && _rc=0
+_r161 "guide (CC + Codex) + workflow: a Minor is spun off, once the code review is closed" $_rc
+
+# The old sentences are gone: fresh reviewer after every fix as the normal state,
+# "critical → fix → re-review" in step 6, "fix → re-review" before the supervisor.
+_rc=0
+_r161_flat "$R161_GUIDE_CC" | grep -q 'A fresh code reviewer after every fix' && _rc=1
+grep -qF 'If reviewer finds critical issues → dispatch builder to fix → re-review' "$R161_WF" && _rc=1
+grep -qF 'If accepted findings → fix via builder → re-review' "$R161_WF" && _rc=1
+_r161 "the old loop sentences are gone (guide re-review opening, workflow step 6 and 6b)" $_rc
+
+# After the adversarial fixes the supervisor is the check — guide and workflow agree.
+_rc=1
+_r161_flat "$R161_GUIDE_CC" | grep -q 'AFTER all adversarial findings are triaged and fixed — with no code review in between' \
+  && _r161_flat "$R161_GUIDE_CC" | grep -q 'After the adversarial fixes, the supervisor is the check' \
+  && _r161_flat "$R161_WF" | grep -q 'The SUPERVISOR (next step) is the check of those fixes — no code review in between' && _rc=0
+_r161 "guide + workflow: after the adversarial fixes the supervisor is the check, no code review in between" $_rc
+
+# Codex has no supervisor: its guide says the one re-review is that check.
+_rc=1
+_r161_flat "$R161_GUIDE_CDX" | grep -q 'Codex has no supervisor, so this one review is the check of the adversarial fixes' && _rc=0
+_r161 "Codex guide: no supervisor there — the one re-review checks the adversarial fixes" $_rc
+
+# The reviewers' severity carries the decision: R/RS breakage is never Minor.
+_rc=1
+! grep -q 'Minor (consider fixing)' "$R161_TPL" \
+  && grep -qF '### Minor (recorded for a later task — not fixed in this run)' "$R161_TPL" \
+  && _r161_flat "$R161_TPL" | grep -q 'regression-surface item (`RS\*`) is at least Important, never Minor' \
+  && _r161_flat "$R161_TPL_CDX" | grep -q 'regression-surface item (`RS\*`) is at least `\[HIGH\]`' && _rc=0
+_r161 "reviewer templates (CC + Codex): Minor is recorded for later; an R/RS breakage is at least Important / [HIGH]" $_rc
+
+# ---- Live: spinoff-finding records a code-review finding once the review is closed ----
+R161_P="$(mktemp -d -t apd-g161.XXXXXX)"
+mkdir -p "$R161_P/.apd/pipeline" "$R161_P/.claude/memory"
+echo "PROJECT_NAME=g161" > "$R161_P/.apd/config"
+printf '## Task\n**Acceptance criteria:**\n- R1: x\n' > "$R161_P/.apd/pipeline/spec-card.md"
+printf '%s|%s|Kupci klijenta\n' "$(date +%s)" "$(date +'%Y-%m-%d %H:%M:%S')" > "$R161_P/.apd/pipeline/spec.done"
+_r161_run() { APD_PROJECT_DIR="$R161_P" bash "$R161_ADV" "$@" 2>&1; }
+
+# Nothing on record → refused, and the refusal names the code review.
+R161_OUT=$(_r161_run spinoff-finding 1 "maxlength counts CRLF as one; align with the factory"); R161_RC=$?
+_rc=1; [ "$R161_RC" = "1" ] && echo "$R161_OUT" | grep -q 'the code review is not closed' \
+  && [ ! -f "$R161_P/.claude/memory/deferred-tasks.md" ] && _rc=0
+_r161 "spinoff-finding with no review on record → exit 1, names the open code review, writes nothing" $_rc
+
+# A closed code review alone → recorded, labelled as a code-review finding.
+: > "$R161_P/.apd/pipeline/reviewer.done"
+_r161_run spinoff-finding 2 "maxlength counts CRLF as one; align with the factory" >/dev/null; R161_RC=$?
+R161_DEF="$R161_P/.claude/memory/deferred-tasks.md"
+_rc=1; [ "$R161_RC" = "0" ] && grep -q 'finding #2' "$R161_DEF" 2>/dev/null \
+  && grep -qF '**Source:** code review (closed; no adversarial or supervision pass on record yet)' "$R161_DEF" \
+  && grep -qF '**Status:** deferred (accepted, not fixed in this run)' "$R161_DEF" \
+  && grep -qF '**Seed (why deferred + follow-up task):** maxlength' "$R161_DEF" && _rc=0
+_r161 "spinoff-finding after a closed code review → exit 0, entry says Source: code review, status 'not fixed in this run'" $_rc
+
+# With an adversarial pass on record the entry names that pass, not the code review.
+echo "ADVERSARIAL:3:1:2" > "$R161_P/.apd/pipeline/.adversarial-summary"
+_r161_run spinoff-finding 3 "unicode whitespace in the search term; follow-up task" >/dev/null; R161_RC=$?
+R161_E3=$(awk '/finding #3$/{on=1} on' "$R161_DEF")
+_rc=1; [ "$R161_RC" = "0" ] && echo "$R161_E3" | grep -qF '**Source adversarial:** ADVERSARIAL:3:1:2' \
+  && ! echo "$R161_E3" | grep -q '^\*\*Source:\*\* code review' \
+  && echo "$R161_E3" | grep -qF '**Status:** deferred (accepted, not fixed in this run)' && _rc=0
+_r161 "spinoff-finding after the adversarial pass → entry names that pass, no code-review source line" $_rc
+rm -rf "$R161_P"
+
+# SPEC names the rule and this section.
+_rc=1
+grep -q 'When a review ends' "$REPO_ROOT/docs/SPEC.md" && grep -q 'Locked by §161' "$REPO_ROOT/docs/SPEC.md" \
+  && grep -q 'or a closed code review (`reviewer.done`)' "$REPO_ROOT/docs/SPEC.md" && _rc=0
+_r161 "SPEC: the guide row names the rule and §161, the spinoff row names the code-review precondition" $_rc
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

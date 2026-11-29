@@ -2505,25 +2505,37 @@ EOF
         # touch the immutable spec-card. Guardrail: for an ACCEPTED, genuinely
         # out-of-scope finding only — reason mandatory (auditable), distinct from
         # a dismissal.
+        #
+        # Also the record for a Minor that is not fixed in this run, from any of
+        # the three reviews (guide, "When a review ends"): the code reviewer's
+        # Minor findings arrive before any adversarial pass, so a closed code
+        # review (reviewer.done) is enough on record. Before this, the command
+        # refused them and orchestrators wrote deferred-tasks.md by hand — or
+        # fixed the Minor and paid a full fresh review for it.
         FID="$ARG"
         FREASON="$ARG2"
         if [ -z "$FID" ] || [ -z "$FREASON" ]; then
             echo "BLOCKED: spinoff-finding needs a finding id AND a reason." >&2
             echo "" >&2
-            echo "  Usage: apd pipeline spinoff-finding <id> \"<why out of scope + the follow-up task>\"" >&2
+            echo "  Usage: apd pipeline spinoff-finding <id> \"<why deferred (out of scope, or a Minor) + the follow-up task>\"" >&2
             echo "  Example: apd pipeline spinoff-finding 5 \\" >&2
             echo "    \"lost-update on update/remove; out of scope (spec = clamp + add-lock), needs own spec + red-green concurrency test\"" >&2
             echo "" >&2
             echo "  Use this for an ACCEPTED, genuinely out-of-scope finding — NOT a dismissal." >&2
             exit 1
         fi
-        # Precondition: an adversarial OR supervision pass must be on record
-        # (there is a finding). v6.30: supervision findings can be spun off too.
+        # Precondition: a review must be on record (there is a finding) — a
+        # closed code review, an adversarial or a supervision pass. v6.30:
+        # supervision findings can be spun off too.
+        SO_REVIEW_ONLY=""
         if [ ! -f "$PIPELINE_DIR/.adversarial-summary" ] && [ ! -f "$PIPELINE_DIR/.adversarial-rationale.md" ] \
             && [ ! -f "$PIPELINE_DIR/.supervision-summary" ] && [ ! -f "$PIPELINE_DIR/.supervision-rationale.md" ]; then
-            echo "BLOCKED: no adversarial or supervision review on record — nothing to spin off yet." >&2
-            echo "  Run the adversarial pass first; spinoff-finding records a finding it surfaced." >&2
-            exit 1
+            if [ ! -f "$PIPELINE_DIR/reviewer.done" ]; then
+                echo "BLOCKED: nothing to spin off yet — the code review is not closed and no adversarial or supervision review on record." >&2
+                echo "  Close the code review first (apd pipeline reviewer); spinoff-finding records a finding a review surfaced." >&2
+                exit 1
+            fi
+            SO_REVIEW_ONLY=1
         fi
         if [ -z "${MEMORY_DIR:-}" ] || [ ! -d "$MEMORY_DIR" ]; then
             echo "BLOCKED: no memory dir resolved — cannot persist the deferred task seed." >&2
@@ -2541,12 +2553,13 @@ EOF
             echo ""
             echo "<!-- ============================================================ -->"
             echo "## [$(date +%Y-%m-%d)] Spinoff from \"$SRC_TASK\" — finding #$FID"
-            echo "**Status:** deferred (accepted, out of current spec scope)"
+            echo "**Status:** deferred (accepted, not fixed in this run)"
             echo "**Source task:** $SRC_TASK"
+            [ -n "$SO_REVIEW_ONLY" ] && echo "**Source:** code review (closed; no adversarial or supervision pass on record yet)"
             echo "**Source adversarial:** ${ADV_LINE:-n/a}"
             [ -n "$SUP_LINE" ] && echo "**Source supervision:** $SUP_LINE"
             echo "**Finding id:** $FID"
-            echo "**Seed (why out of scope + follow-up task):** $FREASON_CLEAN"
+            echo "**Seed (why deferred + follow-up task):** $FREASON_CLEAN"
             echo "**Next step:** open as its own APD task — full spec (R-criteria) + fresh adversarial + red-green test BEFORE fix."
         } >> "$DEFER_FILE"
         # Per-run marker so `apd pipeline show state` notes a spinoff happened.
