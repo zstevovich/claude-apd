@@ -1,5 +1,54 @@
 # Changelog
 
+## v8.1.0 — 2026-12-03
+
+Two opt-in switches that shorten a run, and a record of what a run let through. A read-only retrospective over 98 cycles of one production project (2026-11-01 … 12-03, 441 hours) put the review layers at 43% of the wall clock: code review 28%, adversarial 10%, supervisor 5%. Per accepted Critical or Important finding: adversarial about 42 minutes, code review about 52, supervisor about 12 hours (2 in 91 passes). What it could not measure is how much the pipeline lets through. Nothing recorded a defect found later in code an earlier run had delivered.
+
+**`apd pipeline escape <file>[:<line>] "<what>" [cr|adv|sup|verify|builder|prod|user|other]`** records such a defect. The origin is resolved, not typed:
+
+- `git blame` names the commit that wrote the line, or `git log` the last commit for a whole file.
+- The `run-end` event whose `head=` is that commit names the run and its task. It picks the first completed run, never a run whose spec was signed after the commit.
+- One line goes to `<memory>/escapes.log`, plus an INFO line.
+- It is refused for an uncommitted line (that is work in progress), outside git, for an unknown found-by, and when `escapes.log` is a link.
+- It takes no pipeline lock and decides nothing.
+
+The guide (Claude Code and Codex) tells the orchestrator to record one for any finding on lines the task did not write, and for any defect the user or production reports.
+
+**Review mode.** Two switches are set by the project owner in `.apd/config` and frozen into `.apd/pipeline/.review-mode` when the spec is signed. The orchestrator cannot write that file, and a change to the config mid-run applies to the next task. They are Claude Code only: the Codex runtime reads the defaults, also in a run signed under Claude Code. A project that sets neither behaves exactly as v8.0.6.
+
+- `REVIEW_ORDER=parallel`: the builder step gives the green light (`.adversarial-pending`), so the code reviewer and the adversarial reviewer can be dispatched in one message. This needs the same conditions as the reviewer step: no opt-out and an agent definition.
+  - `track-agent` accepts the adversarial start once `builder.done` exists.
+  - The verifier skips its `adversarial-before-reviewer` order check. In its place, it refuses an adversarial pass that started before the builder step was last signed (`adversarial-before-builder`), that is, a pass from before a rollback or a re-advance.
+  - A builder rollback takes the adversarial state with it.
+- `SUPERVISION_WHEN=after-change`: the supervisor is owed only when something that can change code ran from the first adversarial start on, or is still running.
+  - Only the review roles that were read-only when the spec was signed do not count: a `tools:` line without Write/Edit, no declared scope, in every definition of the name.
+  - Explore and every other agent count.
+  - A supervisor that ran is judged as before.
+  - Otherwise the verifier logs INFO `supervision-not-required`.
+  - In the retrospective, every accepted supervisor finding came from a run with a change after the adversarial pass.
+
+Proof:
+
+- test-codex-adapter §163: 57 rows. 25 of the first 38 were red on v8.0.6; the rest are controls that must be the same as before.
+- 46 mutations, all caught.
+- An independent audit, two passes:
+  - Pass 1 was NOT SAFE. B1: a fix made while the adversarial pass was still running was not counted. It also found a missing freshness check, a supervisor that ran without a summary, roles judged by name, a hybrid Codex read, and three escape defects.
+  - Pass 2 found all of those closed. It found one new gap, a scoped review role listed as read-only, which is fixed with rows and not re-audited.
+- Three existing rows changed with reasons:
+  - The v7.4 rule "nothing reads the events log back" now names its one reader, `_ev_run_of_commit` in `telemetry.sh`.
+  - The supervision wipe sites went from 4 to 5 (a builder rollback in a parallel run).
+  - The telemetry calls in a rollback are written without a condition.
+- Suite 3468 → 3525 under bash 5 and `/bin/bash` 3.2; test-system 36/0; ubuntu:24.04 non-root: the same 85 failing rows as v8.0.6, §163 green.
+
+**Stated limits.**
+
+- The supervision gate is warn-only, so `after-change` changes a warning, not a block.
+- A change the orchestrator makes itself is not in the agent ledger.
+- Blame names the last commit that touched a line, which can be a reformat.
+- A `tools:` YAML block list is read by the existing `_agent_is_writable`, which does not see `- Write` on its own line.
+- `escape` still runs the shared start of `pipeline-advance`, which creates `.apd/pipeline` if it is missing.
+- After a re-advance plus a fresh adversarial pass, the supervisor is still owed. The rule measures from the first adversarial start of the run, so this is stricter than needed.
+
 ## v8.0.6 — 2026-12-03
 
 Leftover processes are counted at the end of a run. On a developer Mac, several thousand leftover `tail` processes drove a system service into a kernel loop near the per-user process limit (`kern.maxprocperuid` 5333 there); the machine recovered only after the count was brought under the limit by hand. A process is left behind when the command that started it exits first — a `server & … | tail` whose tail waits on a pipe the server holds, a watcher, a headless browser — and PID 1 takes it over. Nothing ended them and nothing counted them. APD's v6.3 zombie sweep could not see them either: it looks only at its own ancestor chain, and an orphan's parent is PID 1.
