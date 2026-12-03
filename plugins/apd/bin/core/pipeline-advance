@@ -90,6 +90,8 @@ source "$(dirname "$0")/../lib/dispatch-budget.sh"
 source "$(dirname "$0")/../lib/review-resume.sh"
 # v7.4 — run telemetry (an append-only event log; decides nothing, never fails a step)
 source "$(dirname "$0")/../lib/telemetry.sh"
+# v8.0.6 — leftover processes counted at the end of a run (counts only, ends nothing)
+source "$(dirname "$0")/../lib/process-census.sh"
 # which tree the verifier step verified (read by guard-git before a commit)
 source "$(dirname "$0")/../lib/verified-tree.sh"
 # _audit_info <reason> <detail> — one INFO line in guard-audit.log (SYNTHETIC under verify-apd)
@@ -920,6 +922,10 @@ case "$STEP" in
         # NEVER to CC stdout (would corrupt the TUI). Its own dup-guard prevents
         # duplicates on re-advance.
         _SW_MODE=$(grep '^STALL_WATCH=' "$APD_CONFIG_FILE" 2>/dev/null | head -1 | cut -d= -f2-)
+        # v8.0.6: APD_STALL_WATCH=off in the environment switches it off too, without
+        # touching the project's config — the suite uses it for its throwaway projects
+        # (thousands of one-poll watchers left a log file each in ~/.claude/logs).
+        [ "${APD_STALL_WATCH:-}" = "off" ] && _SW_MODE=off
         if [ "${_SW_MODE:-on}" != "off" ] && [ -x "$APD_PLUGIN_ROOT/bin/stall-watch" ]; then
             mkdir -p "$HOME/.claude/logs" 2>/dev/null
             _SW_NAME="$(basename "$PROJECT_DIR")"
@@ -2243,7 +2249,12 @@ EOF
         # Reset completed cleanly — drop the in-progress marker.
         rm -f "$PIPELINE_DIR/.reset-in-progress" 2>/dev/null
         echo "Pipeline reset. Ready for new task."
+        _pc_run   # one census for the run-end field and the warning below
         _ev_run_end "$_EV_END_STATUS"
+        _PC_TXT=$(_pc_warn_text)
+        # an `if`, not `[ … ] && echo`: this is the last statement of the step, and a
+        # false test there was the step's exit code (reset exited 1 with no warning)
+        if [ -n "$_PC_TXT" ]; then echo "WARN: ${_PC_TXT#APD: }" >&2; fi
         ;;
 
     raise-cap)

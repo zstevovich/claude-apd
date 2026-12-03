@@ -54,6 +54,14 @@ trap 'rm -rf "$SCRATCH"' EXIT
 # piled up in ~/.claude before anyone noticed. One poll then exit keeps the suite
 # from leaving daemons behind; `env` in the launcher passes this through.
 export SW_MAX_ITERS=1
+# v8.0.6: and no watcher at all — each of those one-poll watchers still left a log
+# file in ~/.claude/logs (9684 of them by 2026-12-03). §162 switches it back on
+# where a row needs it.
+export APD_STALL_WATCH=off
+# The leftover-process census (v8.0.6) reads the HOST's process table: off for the
+# whole suite so the machine running it cannot decide a row; §162 turns it on with
+# a fake `ps` on PATH.
+export APD_ORPHAN_WARN=off
 
 FAILS=0
 PASSES=0
@@ -20934,6 +20942,139 @@ _rc=1
 grep -q 'When a review ends' "$REPO_ROOT/docs/SPEC.md" && grep -q 'Locked by §161' "$REPO_ROOT/docs/SPEC.md" \
   && grep -q 'or a closed code review (`reviewer.done`)' "$REPO_ROOT/docs/SPEC.md" && _rc=0
 _r161 "SPEC: the guide row names the rule and §161, the spinoff row names the code-review precondition" $_rc
+
+# ═══════════════════════════════════════════════════════════════════
+# §162 — Leftover processes counted at the end of a run; no watcher for
+#        throwaway projects (v8.0.6)
+#
+#   2026-12-03: several thousand leftover `tail` processes drove a macOS
+#   system service into a kernel loop near the per-user process limit. Their
+#   parents had exited (PID 1 took them over), nothing ended them, nothing
+#   counted them — and APD's v6.3 zombie sweep looks only at its own ancestor
+#   chain, which is exactly where an orphan is not. `bin/lib/process-census.sh`
+#   counts orphans of this user by name at the end of a run: a `run-end` field,
+#   a WARN on the reset, and PostToolUse additionalContext from the post-commit
+#   hook (the form measured to reach the model on CC 2.1.333). It never ends a
+#   process. A fake `ps` on PATH stands in for the host's process table.
+#   Also: APD_STALL_WATCH=off, which the suite and test-system now export.
+# ═══════════════════════════════════════════════════════════════════
+section "162. Leftover processes counted at the end of a run; no watcher for throwaway projects (v8.0.6)"
+
+G162_T="$(mktemp -d -t apd-g162.XXXXXX)"; G162_T=$(cd "$G162_T" && pwd -P)
+G162_LIB="$APD_PLUGIN_ROOT/bin/lib/process-census.sh"
+G162_PA="$APD_PLUGIN_ROOT/bin/core/pipeline-advance"
+G162_PC="$APD_PLUGIN_ROOT/bin/core/pipeline-post-commit"
+G162_UID=$(id -u)
+_c162() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+# A fake ps: prints $G162_PSOUT, logs each call to $G162_PSLOG; G162_PSMODE=fail|hang.
+mkdir -p "$G162_T/bin"
+cat > "$G162_T/bin/ps" <<'EOF_PS162'
+#!/bin/sh
+echo call >> "${G162_PSLOG:-/dev/null}"
+case "${G162_PSMODE:-}" in
+    fail) exit 1 ;;
+    hang) exec sleep 30 ;;
+esac
+cat "$G162_PSOUT"
+EOF_PS162
+chmod +x "$G162_T/bin/ps"
+# The process table: 60 orphaned tail (parent 1), 10 orphaned sleep, 70 tail with a
+# live parent (pid 900, bash), 55 orphaned tail of ANOTHER user, 55 node under a
+# systemd user manager (pid 400), 52 orphaned "Google Chrome Helper".
+G162_PSOUT="$G162_T/ps.out"
+{
+    echo "    1     0     0 /sbin/launchd"
+    echo "  400     1 $G162_UID /usr/lib/systemd/systemd"
+    echo "  900     1 $G162_UID /bin/bash"
+    i=1000; while [ $i -lt 1060 ]; do echo " $i     1 $G162_UID /usr/bin/tail"; i=$((i + 1)); done
+    i=2000; while [ $i -lt 2010 ]; do echo " $i     1 $G162_UID /bin/sleep"; i=$((i + 1)); done
+    i=3000; while [ $i -lt 3070 ]; do echo " $i   900 $G162_UID tail"; i=$((i + 1)); done
+    i=4000; while [ $i -lt 4055 ]; do echo " $i     1 $((G162_UID + 1)) /usr/bin/tail"; i=$((i + 1)); done
+    i=5000; while [ $i -lt 5055 ]; do echo " $i   400 $G162_UID node"; i=$((i + 1)); done
+    i=6000; while [ $i -lt 6052 ]; do echo " $i     1 $G162_UID /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper"; i=$((i + 1)); done
+} > "$G162_PSOUT"
+# _lib162 <shell> <threshold> <code> — run <code> with the library loaded and the fake ps first on PATH
+_lib162() { env PATH="$G162_T/bin:$PATH" G162_PSOUT="$G162_PSOUT" G162_PSLOG="${G162_PSLOG:-}" G162_PSMODE="${G162_PSMODE:-}" APD_ORPHAN_WARN="$2" "$1" -c "source \"$G162_LIB\"; $3" 2>/dev/null; }
+
+# ---- 1. the census
+G162_F=$(_lib162 bash 50 _pc_field)
+_c162 "census: orphans of this user by name, largest first — tail 60 (parent 1), node 55 (parent a systemd user manager), Chrome helper 52, spaces as _" \
+    '[ "$G162_F" = "orphans=tail:60,node:55,Google_Chrome_Helper:52" ]'
+# Only what must NOT count: 70 tail with a live parent, 55 tail of another user, 60 sleep at threshold 61.
+G162_PSOUT2="$G162_T/ps2.out"
+{
+    echo "  900     1 $G162_UID /bin/bash"
+    i=3000; while [ $i -lt 3070 ]; do echo " $i   900 $G162_UID tail"; i=$((i + 1)); done
+    i=4000; while [ $i -lt 4055 ]; do echo " $i     1 $((G162_UID + 1)) /usr/bin/tail"; i=$((i + 1)); done
+} > "$G162_PSOUT2"
+_c162 "… a tail with a live parent (70) and a tail of another user (55) are not counted: none at threshold 50" \
+    '[ "$(G162_PSOUT="$G162_PSOUT2" _lib162 bash 50 _pc_field)" = "orphans=none" ]'
+_c162 "… the same field under /bin/bash (3.2 on macOS)" '[ "$(_lib162 /bin/bash 50 _pc_field)" = "orphans=tail:60,node:55,Google_Chrome_Helper:52" ]'
+_c162 "threshold is per name and inclusive: 55 keeps node, 56 drops it, 61 leaves none" \
+    '[ "$(_lib162 bash 55 _pc_field)" = "orphans=tail:60,node:55" ] && [ "$(_lib162 bash 56 _pc_field)" = "orphans=tail:60" ] && [ "$(_lib162 bash 61 _pc_field)" = "orphans=none" ]'
+_c162 "a threshold that is not a positive number falls back to 50 (abc, 0, empty)" \
+    'G162_X="orphans=tail:60,node:55,Google_Chrome_Helper:52"; [ "$(_lib162 bash abc _pc_field)" = "$G162_X" ] && [ "$(_lib162 bash 0 _pc_field)" = "$G162_X" ] && [ "$(_lib162 bash "" _pc_field)" = "$G162_X" ]'
+G162_PSLOG="$G162_T/off.calls"; G162_OFF=$(_lib162 bash off '_pc_field; printf "|%s" "$_PC_STATE"'); G162_PSLOG=""
+_c162 "APD_ORPHAN_WARN=off: no field, state off, and ps is never called" '[ "$G162_OFF" = "|off" ] && [ ! -e "$G162_T/off.calls" ]'
+_c162 "ps that fails → orphans=unmeasured (unknown is not none)" '[ "$(G162_PSMODE=fail _lib162 bash 50 _pc_field)" = "orphans=unmeasured" ]'
+G162_S0=$(date +%s); G162_HANG=$(G162_PSMODE=hang _lib162 bash 50 _pc_field); G162_S1=$(date +%s)
+_c162 "ps that hangs → orphans=timeout within the 3 s budget (a machine in this state is where ps stalls)" \
+    '[ "$G162_HANG" = "orphans=timeout" ] && [ $((G162_S1 - G162_S0)) -le 6 ]'
+G162_W=$(_lib162 bash 50 _pc_warn_text)
+_c162 "warning: names each count and name, the listing command, and a pkill with this uid and the actual parents (1 for tail, 400 for node)" \
+    'printf "%s" "$G162_W" | grep -qF "60 tail processes. List them: ps -axo pid,ppid,lstart,command | grep -w '"'"'[t]ail'"'"'" && printf "%s" "$G162_W" | grep -qF "pkill -U $G162_UID -P 1 -x '"'"'tail'"'"'" && printf "%s" "$G162_W" | grep -qF "pkill -U $G162_UID -P 400 -x '"'"'node'"'"'"'
+_c162 "… says APD ends nothing, and is empty below the threshold" \
+    'printf "%s" "$G162_W" | grep -q "APD ends nothing - tell the user" && [ -z "$(_lib162 bash 61 _pc_warn_text)" ]'
+G162_J=$(_lib162 bash 50 _pc_hook_json)
+_c162 "hook JSON: valid, PostToolUse, the warning as additionalContext; nothing below the threshold" \
+    'printf "%s" "$G162_J" | python3 -I -c "import json,sys; d=json.load(sys.stdin)[\"hookSpecificOutput\"]; sys.exit(0 if d[\"hookEventName\"]==\"PostToolUse\" and \"60 tail processes\" in d[\"additionalContext\"] else 1)" && [ -z "$(_lib162 bash 61 _pc_hook_json)" ]'
+
+# ---- 2. at the end of a run
+_mk162() { local d="$G162_T/$1"; mkdir -p "$d"; ( cd "$d" && git init -q . && echo base > f.txt && git add f.txt && git -c user.email=t@t -c user.name=t commit -q -m base ); _v67_make_state "$d" "ADVERSARIAL:0:0:0" >/dev/null 2>&1; printf '%s' "$d"; }
+_pa162() { local d="$1" th="$2"; shift 2; ( cd "$d" && env PATH="$G162_T/bin:$PATH" G162_PSOUT="$G162_PSOUT" G162_PSLOG="$G162_PSLOG" APD_ORPHAN_WARN="$th" APD_PROJECT_DIR="$d" bash "$G162_PA" "$@" ); }
+G162_A=$(_mk162 a); G162_PSLOG="$G162_T/a.calls"
+_pa162 "$G162_A" 50 reset > "$G162_T/a.out" 2> "$G162_T/a.err"; G162_ARC=$?
+_c162 "reset: exit 0, the run-end line carries the census" \
+    '[ "$G162_ARC" = 0 ] && grep "|run-end|" "$G162_A/.claude/memory/pipeline-events.log" | grep -q " orphans=tail:60,node:55,Google_Chrome_Helper:52"'
+_c162 "… a WARN on stderr naming the leftover processes, stdout unchanged" \
+    'grep -q "^WARN: leftover processes on this machine" "$G162_T/a.err" && grep -q "60 tail processes" "$G162_T/a.err" && [ "$(cat "$G162_T/a.out")" = "Pipeline reset. Ready for new task." ]'
+_c162 "… and one census for both: ps is called once by the reset" '[ "$(wc -l < "$G162_T/a.calls" | tr -d " ")" = 1 ]'
+G162_B=$(_mk162 b); G162_PSLOG=""
+_pa162 "$G162_B" 61 reset > /dev/null 2> "$G162_T/b.err"; G162_BRC=$?
+_c162 "below the threshold: reset exits 0, orphans=none on the run-end, no WARN" \
+    '[ "$G162_BRC" = 0 ] && grep "|run-end|" "$G162_B/.claude/memory/pipeline-events.log" | grep -q " orphans=none" && ! grep -q "leftover" "$G162_T/b.err"'
+G162_O=$(_mk162 o)
+_pa162 "$G162_O" off reset > /dev/null 2> "$G162_T/o.err"; G162_ORC=$?
+_c162 "switched off: reset exits 0, the run-end line has no orphans field and the reset prints no WARN" \
+    '[ "$G162_ORC" = 0 ] && grep -q "|run-end|" "$G162_O/.claude/memory/pipeline-events.log" && ! grep "|run-end|" "$G162_O/.claude/memory/pipeline-events.log" | grep -q "orphans=" && ! grep -q "leftover" "$G162_T/o.err"'
+
+# ---- 3. the post-commit hook tells the model
+_pcm162() { local d="$1" th="$2" cmd="$3"; ( cd "$d" && env PATH="$G162_T/bin:$PATH" G162_PSOUT="$G162_PSOUT" G162_PSLOG="$G162_PSLOG" APD_ORPHAN_WARN="$th" APD_PROJECT_DIR="$d" bash "$G162_PC" --command "$cmd" ); }
+G162_C=$(_mk162 c); G162_PSLOG="$G162_T/c.calls"
+_pcm162 "$G162_C" 50 'APD_ORCHESTRATOR_COMMIT=1 git commit -m x' > "$G162_T/c.out" 2> "$G162_T/c.err"; G162_CRC=$?
+_c162 "post-commit after a signed commit: the pipeline is reset and stdout is PostToolUse additionalContext naming the leftover processes (exit 0)" \
+    '[ "$G162_CRC" = 0 ] && ! ls "$G162_C/.apd/pipeline"/*.done >/dev/null 2>&1 && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1]))[\"hookSpecificOutput\"]; sys.exit(0 if d[\"hookEventName\"]==\"PostToolUse\" and \"60 tail processes\" in d[\"additionalContext\"] else 1)" "$G162_T/c.out"'
+_c162 "… stderr still says the pipeline was reset" 'grep -q "Pipeline reset after successful commit." "$G162_T/c.err"'
+G162_D=$(_mk162 d)
+_pcm162 "$G162_D" 61 'APD_ORCHESTRATOR_COMMIT=1 git commit -m x' > "$G162_T/d.out" 2>/dev/null
+_c162 "… below the threshold stdout stays empty" '[ ! -s "$G162_T/d.out" ]'
+G162_E=$(_mk162 e)
+_pcm162 "$G162_E" 50 'git commit -m unsigned' > "$G162_T/e.out" 2>/dev/null
+_c162 "an unsigned commit resets nothing and counts nothing (stdout empty, pipeline kept)" \
+    '[ ! -s "$G162_T/e.out" ] && ls "$G162_E/.apd/pipeline"/*.done >/dev/null 2>&1'
+
+# ---- 4. no stall-watch for a throwaway project
+_sw162() { local d="$G162_T/$1" h="$G162_T/$1.home"; mkdir -p "$d" "$h"; ( export HOME="$h"; [ -n "$2" ] && export APD_STALL_WATCH="$2" || unset APD_STALL_WATCH; _v67_make_state "$d" "ADVERSARIAL:0:0:0" >/dev/null 2>&1 ); ls "$h/.claude/logs" 2>/dev/null | grep -c "^stall-watch-$1\.log$"; }
+G162_SWON=$(_sw162 swon ""); G162_SWOFF=$(_sw162 swoff off); G162_SWX=$(_sw162 swx on)
+_c162 "a spec advance launches stall-watch by default, and not with APD_STALL_WATCH=off (only the exact value off)" \
+    '[ "$G162_SWON" = 1 ] && [ "$G162_SWOFF" = 0 ] && [ "$G162_SWX" = 1 ]'
+_c162 "the suite and test-system export APD_STALL_WATCH=off and APD_ORPHAN_WARN=off" \
+    'G162_R=0; for G162_FN in test-codex-adapter test-system; do grep -q "^export APD_STALL_WATCH=off$" "$APD_PLUGIN_ROOT/bin/core/$G162_FN" && grep -q "^export APD_ORPHAN_WARN=off$" "$APD_PLUGIN_ROOT/bin/core/$G162_FN" || G162_R=1; done; [ "$G162_R" = 0 ]'
+_c162 "process-census.sh, pipeline-advance and pipeline-post-commit parse under bash and /bin/bash" \
+    'G162_R=0; for G162_SH in bash /bin/bash; do for G162_FN in lib/process-census.sh core/pipeline-advance core/pipeline-post-commit; do "$G162_SH" -n "$APD_PLUGIN_ROOT/bin/$G162_FN" 2>/dev/null || G162_R=1; done; done; [ "$G162_R" = 0 ]'
+_c162 "SPEC names the census, its switch, the run-end field and §162" \
+    'grep -q "process-census.sh" "$REPO_ROOT/docs/SPEC.md" && grep -q "APD_ORPHAN_WARN" "$REPO_ROOT/docs/SPEC.md" && grep -q "APD_STALL_WATCH" "$REPO_ROOT/docs/SPEC.md" && grep -q "Locked by §162" "$REPO_ROOT/docs/SPEC.md"'
+rm -rf "$G162_T"
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

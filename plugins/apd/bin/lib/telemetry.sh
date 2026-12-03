@@ -515,14 +515,16 @@ _ev_archive_rollback() {
 # spec advance over a run that was never reset). Needs `_ev_capture` from before
 # the deletion; once per run. `blocks=` counts the BLOCK lines guard-audit.log
 # holds from the spec's timestamp on, `by=` splits them by reason; both are
-# absent when the log is.
+# absent when the log is. `orphans=` (v8.0.6, process-census.sh): leftover
+# processes of this user at or above the per-name threshold at that moment —
+# `none`, `<name>:<n>,…`, `unmeasured` or `timeout`; absent when switched off.
 _ev_run_end() {
     [ "${_EV_C_HAS:-}" = 1 ] || return 0
     local fields audit by
     _EV_C_HAS=""
     # (run, task): two specs signed in the same second share the epoch (audit-740 F5)
     _ev_seen "$_EV_C_RUN" run-end "$_EV_C_TASK" && return 0
-    fields=$(_ev_join "status=$1" "$_EV_C_DISP" "$(_ev_tree_bounded)")
+    fields=$(_ev_join "status=$1" "$_EV_C_DISP" "$(_ev_tree_bounded)" "$(type _pc_field >/dev/null 2>&1 && _pc_field)")
     audit="${MEMORY_DIR:-}/guard-audit.log"
     if [ -f "$audit" ] && [ -n "$_EV_C_SINCE" ]; then
         by=$(awk -F'|' -v s="$_EV_C_SINCE" '
