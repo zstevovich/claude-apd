@@ -283,15 +283,14 @@ above.
   fixed while it was still reading, or an adversarial finding) is judged by the
   supervisor on the final diff. The verifier refuses an adversarial pass that
   started before the builder step was last signed (`adversarial-before-builder`).
-- `SUPERVISION_WHEN=after-change` — the supervisor is owed only when something
-  that can change code ran from the moment the adversarial pass started (or is
-  still running). Only the review roles that were read-only when the spec was
-  signed (a `tools:` line without Write/Edit and no declared scope, and a file
-  unchanged since this session started) do not count; any other agent, Explore
-  included, does. An agent definition edited mid-session therefore makes the
-  supervisor owed until the next session. With no such run the verifier records
-  `supervision-not-required` and goes on; do not dispatch one. With a change,
-  dispatch it as always — and a supervisor that ran is judged as always.
+- `SUPERVISION_WHEN=after-change` — the supervisor is owed only when ANY
+  agent other than the adversarial reviewer ran from the moment the adversarial
+  pass started (or is still running) — no agent is assumed unable to change
+  code. With no such run the verifier records `supervision-not-required` and
+  goes on; do not dispatch one. Otherwise dispatch it as always — and a
+  supervisor that ran is judged as always. With `REVIEW_ORDER=parallel` the code
+  reviewer runs beside the adversarial pass, so the supervisor is always owed:
+  the two switches do not add up — a project picks the one that saves more.
   Measured before the switch existed (one project, 91 supervisor passes): every
   accepted supervisor finding came from a run with a change after the
   adversarial pass.

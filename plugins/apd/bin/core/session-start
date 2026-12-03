@@ -52,10 +52,6 @@ fi
 if [ "${1:-}" = "--startup" ]; then
     _RELOAD_MARKER="$(dirname "$PIPELINE_DIR")/.pending-reload"
     [ -f "$_RELOAD_MARKER" ] && rm -f "$_RELOAD_MARKER" && _ss_log "cleared pending-reload marker (startup)"
-    # v8.1.1: what CC loads now is what its agents run with — record it (the spec
-    # step trusts a definition as read-only only while it is unchanged since then)
-    source "$(dirname "$0")/../lib/agent-scope.sh"
-    _agent_defs_snapshot_write && _ss_log "agent definitions snapshot written (startup)"
 fi
 
 # --- CRITICAL: Create shortcut FIRST (before anything that might timeout) ---

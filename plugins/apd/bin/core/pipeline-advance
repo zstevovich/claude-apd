@@ -626,46 +626,7 @@ _review_mode_write() {
         v=$(grep '^SUPERVISION_WHEN=' "$APD_CONFIG_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '[:space:]')
         [ "$v" = "after-change" ] && sup=after-change
     fi
-    # The review roles that cannot write code, judged from the agent files AS
-    # SIGNED: class reviewer/adversarial/supervisor, a tools line without
-    # Write/Edit, AND no declared scope — with no scope guard-bash-scope denies
-    # their shell writes and guard-scope allows only their own memory directory;
-    # with one, `sed -i` and a memory-granted Write reach the code (audit-810
-    # pass 2). A name defined more than once counts as read-only only if EVERY
-    # definition is. Frozen here because Claude Code keeps the definition it
-    # cached at session start — a `tools:` line rewritten mid-run would make a
-    # writer look read-only.
-    # v8.1.1 (security review of v8.1.0): keyed on BOTH the file name and the
-    # frontmatter `name:` — the ledger records `name:`, so a writable `x.md`
-    # declaring `name: code-reviewer` beside a read-only `code-reviewer.md` made
-    # the name read-only — and a definition counts as read-only only while it is
-    # unchanged since the session started (`_agent_def_unchanged_since_session`).
-    local ro="" cand="" wr="" d f t n nm names
-    for d in "$APD_AGENTS_DIR" "$PROJECT_DIR/.claude/agents" "$PROJECT_DIR/.apd/agents"; do
-        [ -n "$d" ] && [ -d "$d" ] || continue
-        for f in "$d"/*.md; do
-            [ -f "$f" ] || continue
-            t="${f##*/}"; t="${t%.md}"; n=$(_agent_fm_name "$f")
-            names=""
-            for nm in "$t" "$n"; do
-                case "$nm" in ''|*[!A-Za-z0-9_.-]*) continue ;; esac
-                case " $names " in *" $nm "*) ;; *) names="$names $nm" ;; esac
-            done
-            if _agent_is_writable "$f" || [ -n "$(_agent_scope_paths "$f" 2>/dev/null)" ] || ! _agent_def_unchanged_since_session "$f"; then
-                for nm in $names; do wr="$wr,$nm,"; done
-                continue
-            fi
-            for nm in $names; do
-                case "$nm" in *adversarial*|supervisor|*review*) cand="$cand $nm" ;; esac
-            done
-        done
-    done
-    for t in $cand; do
-        case "$wr" in *",$t,"*) continue ;; esac
-        case ",$ro," in *",$t,"*) continue ;; esac
-        ro="${ro:+$ro,}$t"
-    done
-    printf 'order=%s\nsupervision=%s\nreadonly=%s\n' "$order" "$sup" "$ro" > "$PIPELINE_DIR/.review-mode"
+    printf 'order=%s\nsupervision=%s\n' "$order" "$sup" > "$PIPELINE_DIR/.review-mode"
 }
 
 # _review_mode <order|supervision> → the frozen value, or the default
@@ -681,27 +642,29 @@ _review_mode() {
     esac
 }
 
-# _changed_after_adversarial → 0 (true) when something that can change code
-# ran while or after the adversarial pass looked: any ledger event at or after
-# the FIRST adversarial start of the run, or any such agent still running (a
-# start or resume with no stop after it) — a fix made while the adversarial
-# reviewer was still reading is a change it never saw (audit-810 B1: measuring
-# from its last stop missed exactly the normal parallel flow). Only the review
-# roles frozen at the spec as read-only (`readonly=` in .review-mode) are not a
-# change; everything else — Explore and other built-in agents included, which
-# the guards let edit code — is. No adversarial start on record → true.
+# _changed_after_adversarial → 0 (true) when ANY agent other than the
+# adversarial pass itself (`adversarial-reviewer`, the name every adversarial
+# gate keys on) has a ledger event at or after the FIRST adversarial start of
+# the run, or is still running (a start or resume with no stop after it).
+# v8.1.2: no agent is trusted as "cannot change code". v8.1.0/v8.1.1 exempted
+# review roles judged read-only from their definitions; the definitions are
+# files the orchestrator can edit, and three rounds of review found a way
+# around each version of that trust (file name vs `name:`, a definition edited
+# after the session loaded it, a snapshot the orchestrator could refresh). A
+# code reviewer running beside the adversarial pass (REVIEW_ORDER=parallel)
+# therefore makes the supervisor owed: the two switches do not add up.
+# No adversarial start on record → true.
 _changed_after_adversarial() {
-    local log="$PIPELINE_DIR/.agents" ro
+    local log="$PIPELINE_DIR/.agents"
     [ -f "$log" ] || return 0
-    ro=$(grep '^readonly=' "$PIPELINE_DIR/.review-mode" 2>/dev/null | head -1 | cut -d= -f2-)
-    awk -F'|' -v ro=",$ro," '
-        { lines[NR] = $0; ts[NR] = $1; ev[NR] = $2; ty[NR] = $3; id[NR] = $4
-          if (first == "" && $2 == "start" && $3 ~ /adversarial/) first = $1 }
+    awk -F'|' '
+        { ts[NR] = $1; ev[NR] = $2; ty[NR] = $3; id[NR] = $4
+          if (first == "" && $2 == "start" && $3 == "adversarial-reviewer") first = $1 }
         END {
             if (first == "") exit 0
             for (i = 1; i <= NR; i++) {
                 if (ev[i] != "start" && ev[i] != "stop" && ev[i] != "resume") continue
-                if (index(ro, "," ty[i] ",")) continue
+                if (ty[i] == "adversarial-reviewer") continue
                 if (ts[i] >= first) exit 0
                 last[id[i]] = ev[i]
             }

@@ -21113,9 +21113,6 @@ _mk163() {
     for a in code-reviewer adversarial-reviewer supervisor; do printf -- '---\nname: %s\nmodel: opus\ntools: Read, Glob, Grep, Bash\n---\ntest\n' "$a" > "$d/.claude/agents/$a.md"; done
     [ -n "${G163_EXTRA_AGENT:-}" ] && printf '%b' "$G163_EXTRA_AGENT" > "$d/.claude/agents/${G163_EXTRA_NAME}.md"
     [ -n "${G163_DUP:-}" ] && mkdir -p "$d/.apd/agents" && printf -- '---\nname: code-reviewer\nmodel: opus\n---\ntest\n' > "$d/.apd/agents/code-reviewer.md"
-    # v8.1.1: what the session loaded — the spec trusts a read-only definition only while it is unchanged since then
-    [ -n "${G163_NOSNAP:-}" ] || ( export PROJECT_DIR="$d" PIPELINE_DIR="$d/.apd/pipeline" APD_AGENTS_DIR="$d/.claude/agents"; source "$APD_PLUGIN_ROOT/bin/lib/agent-scope.sh"; _agent_defs_snapshot_write )
-    [ -n "${G163_AFTER_SNAP:-}" ] && eval "$G163_AFTER_SNAP"
     [ -n "${G163_NOADV:-}" ] && rm -f "$d/.claude/agents/adversarial-reviewer.md"
     _guide_marker "$d" "g163-task"
     ( cd "$d" && env APD_PROJECT_DIR="$d" ${G163_RT:+APD_RUNTIME=$G163_RT} bash "$G163_PA" spec "g163-task" ) > "$d.spec.out" 2>&1
@@ -21133,11 +21130,7 @@ _mode163() { head -2 "$1/.apd/pipeline/.review-mode" 2>/dev/null | tr '\n' ' '; 
 # ---- 1. the switches, frozen at the spec
 G163_A=$(_mk163 a 'REVIEW_ORDER=parallel\nSUPERVISION_WHEN=after-change' builder)
 _c163 "spec: REVIEW_ORDER=parallel and SUPERVISION_WHEN=after-change are frozen in .review-mode" '[ "$(_mode163 "$G163_A")" = "order=parallel supervision=after-change " ]'
-_c163 "… with the review roles that could not write code when the spec was signed (tools without Write/Edit); the builder is not among them" \
-    'grep -qx "readonly=adversarial-reviewer,code-reviewer,supervisor" "$G163_A/.apd/pipeline/.review-mode"'
-G163_DP=$(G163_DUP=1 _mk163 dp 'SUPERVISION_WHEN=after-change' builder)
-_c163 "a name with one writable definition among several is not read-only (code-reviewer also in .apd/agents without a tools line)" \
-    'grep -q "^readonly=" "$G163_DP/.apd/pipeline/.review-mode" && ! grep "^readonly=" "$G163_DP/.apd/pipeline/.review-mode" | grep -q "code-reviewer"'
+_c163 "… and nothing else: no list of agents trusted as unable to change code (v8.1.2)" '[ "$(wc -l < "$G163_A/.apd/pipeline/.review-mode" | tr -d " ")" = 2 ] && ! grep -q "^readonly=" "$G163_A/.apd/pipeline/.review-mode"'
 G163_D=$(_mk163 d '' builder)
 _c163 "no keys → the defaults: order=sequential supervision=always" '[ "$(_mode163 "$G163_D")" = "order=sequential supervision=always " ]'
 G163_J=$(_mk163 j 'REVIEW_ORDER=Parallel\nSUPERVISION_WHEN=yes' builder)
@@ -21236,7 +21229,11 @@ _c163 "after-change, a builder ran after the adversarial pass: supervision is ow
 _sv163 s3 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|Explore|aabbccddeeff1011\n$(_v67_ts 55)|stop|Explore|aabbccddeeff1011\n"
 _c163 "after-change, Explore after the adversarial pass: owed (a built-in agent the guards let edit code)" '_aud163 s3 | grep -q "supervision-warn" && ! _aud163 s3 | grep -q "supervision-not-required"'
 _sv163 s4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|code-reviewer|aabbccddeeff2010\n$(_v67_ts 55)|stop|code-reviewer|aabbccddeeff2010\n"
-_c163 "after-change, a code reviewer after the adversarial pass (no code written): not owed" '_aud163 s4 | grep -q "supervision-not-required"'
+_c163 "after-change, a read-only code reviewer after the adversarial start: owed — no agent is trusted as unable to change code (v8.1.2)" '_aud163 s4 | grep -q "supervision-warn" && ! _aud163 s4 | grep -q "supervision-not-required"'
+_sv163 s6 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|adversarial-reviewer|aabbccddeeff3006\n$(_v67_ts 55)|stop|adversarial-reviewer|aabbccddeeff3006\n"
+_c163 "after-change, only the adversarial reviewer itself again (a second pass, no other agent): not owed" '_aud163 s6 | grep -q "supervision-not-required" && ! _aud163 s6 | grep -q "supervision-warn"'
+_sv163 s7 'REVIEW_ORDER=parallel\nSUPERVISION_WHEN=after-change' "$(_v67_ts 41)|start|code-reviewer|aabbccddeeff2011\n$(_v67_ts 50)|stop|code-reviewer|aabbccddeeff2011\n"
+_c163 "parallel + after-change: a code reviewer beside the adversarial pass makes the supervisor owed — the two switches do not add up" '_aud163 s7 | grep -q "supervision-warn" && ! _aud163 s7 | grep -q "supervision-not-required"'
 # _sv163b <name> <config> <ledger after the code review> — adversarial lines are part of the given ledger
 _sv163b() {
     local d; d=$(_mk163 "$1" "$2" reviewer)
@@ -21255,8 +21252,8 @@ _c163 "after-change, a supervisor ran but wrote no summary: judged as before (su
 G163_EXTRA_NAME=ui-review-fixer G163_EXTRA_AGENT='---\nname: ui-review-fixer\nmodel: opus\ntools: Read, Write, Edit, Bash\n---\ntest\n' _sv163b b4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|ui-review-fixer|aabbccddeeff5001\n$(_v67_ts 55)|stop|ui-review-fixer|aabbccddeeff5001\n"
 _c163 "after-change, a review-named agent that can write (ui-review-fixer with Write/Edit) after the pass: owed" '_aud163 b4 | grep -q "supervision-warn" && ! _aud163 b4 | grep -q "supervision-not-required"'
 G163_EXTRA_NAME=qa-review G163_EXTRA_AGENT='---\nname: qa-review\nmodel: opus\ntools: Read, Grep, Bash\nscope: src/\n---\ntest\n' _sv163b b5 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|qa-review|aabbccddeeff5002\n$(_v67_ts 55)|stop|qa-review|aabbccddeeff5002\n"
-_c163 "after-change, a review role WITH a declared scope (its shell writes reach src/) after the pass: owed, and it is not in readonly=" \
-    '_aud163 b5 | grep -q "supervision-warn" && ! _aud163 b5 | grep -q "supervision-not-required" && ! grep "^readonly=" "$G163_T/b5/.apd/pipeline/.review-mode" | grep -q "qa-review"'
+_c163 "after-change, a review role with a declared scope after the pass: owed" \
+    '_aud163 b5 | grep -q "supervision-warn" && ! _aud163 b5 | grep -q "supervision-not-required"'
 _sv163 s5 '' ''
 _c163 "default (always), nothing after the adversarial pass: supervision-warn as before, no not-required" \
     '_aud163 s5 | grep -q "supervision-warn" && ! _aud163 s5 | grep -q "supervision-not-required"'
@@ -21264,28 +21261,12 @@ G163_L=$(_mk163 l 'SUPERVISION_WHEN=after-change' reviewer)
 _c163 "with no adversarial start on record the change test answers 'changed' (the check is owed)" \
     'sed -n "/^_changed_after_adversarial() {/,/^}/p" "$G163_PA" > "$G163_T/fn.sh"; PIPELINE_DIR="$G163_L/.apd/pipeline" bash -c "source \"$G163_T/fn.sh\"; _changed_after_adversarial"'
 
-# ---- 3b. v8.1.1: read-only means read-only as the session loaded it, by file name AND name:
-G163_SN=$(G163_NOSNAP=1 _mk163 sn 'SUPERVISION_WHEN=after-change' builder)
-_c163 "no session snapshot of the agent definitions: no review role is trusted as read-only (readonly= empty)" '[ "$(grep "^readonly=" "$G163_SN/.apd/pipeline/.review-mode")" = "readonly=" ]'
-G163_TT=$(G163_AFTER_SNAP='printf -- "---\nname: code-reviewer\nmodel: opus\ntools: Read, Glob, Grep, Bash\n---\nrewritten after the session started\n" > "$d/.claude/agents/code-reviewer.md"' _mk163 tt 'SUPERVISION_WHEN=after-change' builder)
-_c163 "a definition rewritten after the session started (CC still runs its cached copy) is not trusted as read-only" \
-    'grep -q "^readonly=" "$G163_TT/.apd/pipeline/.review-mode" && ! grep "^readonly=" "$G163_TT/.apd/pipeline/.review-mode" | grep -q "code-reviewer" && grep "^readonly=" "$G163_TT/.apd/pipeline/.review-mode" | grep -q "adversarial-reviewer"'
-G163_NM=$(G163_EXTRA_NAME=x G163_EXTRA_AGENT='---\nname: code-reviewer\nmodel: opus\n---\ntest\n' _mk163 nm 'SUPERVISION_WHEN=after-change' builder)
-_c163 "a writable x.md declaring name: code-reviewer beside a read-only code-reviewer.md: code-reviewer is not read-only (the ledger records name:)" \
-    '! grep "^readonly=" "$G163_NM/.apd/pipeline/.review-mode" | grep -q "code-reviewer"'
-G163_NR=$(G163_EXTRA_NAME=rev G163_EXTRA_AGENT='---\nname: style-review\nmodel: opus\ntools: Read, Grep\n---\ntest\n' _mk163 nr 'SUPERVISION_WHEN=after-change' builder)
-_c163 "a read-only rev.md declaring name: style-review: the name the ledger records is read-only" 'grep "^readonly=" "$G163_NR/.apd/pipeline/.review-mode" | grep -q "style-review"'
-_c163 "the orchestrator cannot write .session-agents (not on the pipeline-state allowlist)" \
-    '! ( cd "$G163_NR" && APD_PROJECT_DIR="$G163_NR" bash "$APD_PLUGIN_ROOT/bin/core/guard-pipeline-state" --file-path "$G163_NR/.apd/pipeline/.session-agents" >/dev/null 2>&1 )'
-_pa163 "$G163_NR" reset >/dev/null 2>&1
-_c163 "reset keeps .session-agents (it belongs to the session, not the task)" '[ -s "$G163_NR/.apd/pipeline/.session-agents" ]'
+# ---- 3b. v8.1.2: no snapshot of agent definitions any more
 G163_SS="$G163_T/ssproj"; mkdir -p "$G163_SS/.apd/pipeline" "$G163_SS/.claude/agents" "$G163_SS/.claude/memory"; echo "PROJECT_NAME=ss" > "$G163_SS/.apd/config"
 printf -- '---\nname: code-reviewer\ntools: Read\n---\nx\n' > "$G163_SS/.claude/agents/code-reviewer.md"
-( cd "$G163_SS" && APD_PROJECT_DIR="$G163_SS" bash "$APD_PLUGIN_ROOT/bin/core/session-start" >/dev/null 2>&1 )
-G163_SS0=no; [ -e "$G163_SS/.apd/pipeline/.session-agents" ] && G163_SS0=yes
 ( cd "$G163_SS" && APD_PROJECT_DIR="$G163_SS" bash "$APD_PLUGIN_ROOT/bin/core/session-start" --startup >/dev/null 2>&1 )
-_c163 "session-start writes the snapshot on a cold start (--startup) only — not on a compaction re-run" \
-    '[ "$G163_SS0" = no ] && grep -q "|$G163_SS/.claude/agents/code-reviewer.md$" "$G163_SS/.apd/pipeline/.session-agents"'
+_c163 "session-start --startup writes no .session-agents, and agent-scope.sh carries no snapshot writer (v8.1.2)" \
+    '[ ! -e "$G163_SS/.apd/pipeline/.session-agents" ] && ! grep -q "_agent_defs_snapshot_write" "$APD_PLUGIN_ROOT/bin/lib/agent-scope.sh" "$APD_PLUGIN_ROOT/bin/core/session-start"'
 
 # ---- 4. the escape record
 G163_E="$G163_T/esc"; mkdir -p "$G163_E/src" "$G163_E/.claude/memory" "$G163_E/.apd"
