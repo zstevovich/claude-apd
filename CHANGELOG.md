@@ -1,5 +1,23 @@
 # Changelog
 
+## v8.1.2 — 2026-12-03
+
+`SUPERVISION_WHEN=after-change` no longer trusts any agent definition. Under the switch, the supervisor is owed when any agent other than `adversarial-reviewer` has a ledger event at or after the first adversarial start, or is still running.
+
+v8.1.0 and v8.1.1 exempted the review roles judged read-only from their agent files. Those are files the orchestrator can edit, and three rounds of review found a way around each form of that trust:
+
+- the file name differs from `name:`;
+- a definition was edited after the session loaded it;
+- the snapshot of the definitions could be refreshed by running the hook script by hand.
+
+In each case a warning became an INFO line under the opt-in switch. This release removes the trust instead of patching it a fourth time: there is no `readonly=` in `.review-mode` and no `.session-agents`. `agent-scope.sh` and `session-start` are back to their v8.1.0 text.
+
+Consequence: with `REVIEW_ORDER=parallel` the code reviewer runs beside the adversarial pass, so under `after-change` the supervisor is always owed there. The two switches do not add up, so a project picks the one that saves more. With the default sequential order the code review ends before the adversarial pass starts, and `after-change` keeps its full effect.
+
+A `.session-agents` file left in a project's `.apd/pipeline/` by v8.1.1 is no longer read or written. It is harmless and left in place.
+
+Proof: test-codex-adapter §163 is rewritten for the rule, 59 rows: the v8.1.1 trust rows are removed and five rows are added, four of them red on v8.1.1. Four mutations of the new rule, all caught. Suite 3527 under bash 5 and `/bin/bash` 3.2; test-system 36/0; ubuntu:24.04 non-root: the same failing rows as v8.1.1.
+
 ## v8.1.1 — 2026-12-03
 
 Fix, from the automatic security review of v8.1.0: the list of review roles that `SUPERVISION_WHEN=after-change` trusts as read-only (`readonly=` in `.review-mode`) could name an agent that writes code. There were two ways:
