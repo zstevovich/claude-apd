@@ -1,5 +1,23 @@
 # Changelog
 
+## v8.0.6 — 2026-12-03
+
+Leftover processes are counted at the end of a run. On a developer Mac, several thousand leftover `tail` processes drove a system service into a kernel loop near the per-user process limit (`kern.maxprocperuid` 5333 there); the machine recovered only after the count was brought under the limit by hand. A process is left behind when the command that started it exits first — a `server & … | tail` whose tail waits on a pipe the server holds, a watcher, a headless browser — and PID 1 takes it over. Nothing ended them and nothing counted them. APD's v6.3 zombie sweep could not see them either: it looks only at its own ancestor chain, and an orphan's parent is PID 1.
+
+`bin/lib/process-census.sh` counts this user's orphans by name — parent PID 1, or a `systemd` user manager on Linux — once per reset, under a 3 s budget (a machine in this state is where `ps` stalls):
+
+- `run-end` in `pipeline-events.log` carries `orphans=none`, `orphans=<name>:<n>,…`, `orphans=unmeasured` or `orphans=timeout`.
+- At or above the threshold (`APD_ORPHAN_WARN`, default 50 per name; `off` = no census) the reset prints a `WARN:` naming each name with the command that lists them (start times included) and the `pkill -U <uid> -P <parents> -x <name>` that would end them, and the post-commit hook hands the same text to the model as PostToolUse `additionalContext`. Measured on Claude Code 2.1.333: a PostToolUse hook's stderr with exit 0 never reaches the model; `additionalContext` does.
+- It never ends a process. Ending one is the user's call; the text says so.
+
+The baseline on the developer Mac was at most 7 orphans of one name, all launchd agents, so 50 stays clear of them and two orders of magnitude below the limit.
+
+`APD_STALL_WATCH=off` in the environment switches the stall watcher off without touching `.apd/config` (`STALL_WATCH=off` there still works). The suite and test-system export it, and `APD_ORPHAN_WARN=off`: every throwaway project of the suite launched a one-poll watcher that left a log file in `~/.claude/logs` (9684 of them on that machine), and test-system's left a watcher for 15 minutes each run. The census reads the host's process table, so the suites switch it off and §162 drives it through a fake `ps`.
+
+Proof: test-codex-adapter §162, 24 rows, 18 red on v8.0.5 (the other six are controls: switched off, below the threshold, an unsigned commit); 22 mutations, all caught — one of them for a defect the first Linux run found: the reset's last statement, `[ -n "$text" ] && echo …`, made the whole step exit 1 when there was nothing to warn about. Suite 3444 → 3468 under bash 5 and `/bin/bash` 3.2; test-system 36/0; ubuntu:24.04 non-root: the same 85 failing rows as v8.0.5, §162 green.
+
+**Stated limits.** A leftover still owned by a live process (a running session's background task) is not an orphan and is not counted until its parent exits. Processes inside a container VM (Docker Desktop) are not in the host's process table. The census runs at the end of a pipeline run only — leftovers from work outside a pipeline show up at the next run's end. The source of the 2026-12-03 `tail` processes was not identified: they were cleaned up before anything recorded their command lines and parents.
+
 ## v8.0.5 — 2026-11-29
 
 Review loop: severity decides what is fixed in the run. Ten cycles of a production project (2026-11-27…29) ran 27 fresh code reviews; 18 of them had nothing above Minor, and after 6 of those the orchestrator still sent a fix round and another fresh review of 15–30 minutes. One cycle ran six fresh reviews, the last three after "PASS — no findings". Nothing mechanical forced it — the reviewer gate checks once, at `apd pipeline reviewer` — the texts did. The guide defined dispositions for adversarial findings only, and "accept = real and in scope → fix via builder" took in every Minor of the code reviewer; it called a fresh reviewer after every fix the normal state; it sent the supervisor to check the adversarial fixes while `workflow.md` asked for a re-review before it; the reviewer template said "Minor (consider fixing)" and never said what PASS WITH FIXES means.
