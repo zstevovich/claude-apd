@@ -247,6 +247,14 @@ Applies to the code reviewer's findings and to the adversarial pass alike.
   its own small findings follow the rule above. Codex has no supervisor, so
   this one review is the check of the adversarial fixes.
 
+- **A defect in code an earlier run delivered is an escape — record it first.**
+  A finding on lines this task did not write, a failing check traced to such
+  code, or a defect the user or production reports:
+  `apd pipeline escape <file>[:<line>] "<what was wrong>" <cr|adv|sup|verify|builder|prod|user|other>`.
+  APD finds the commit that wrote the line and the run that committed it, and
+  appends both to `escapes.log` in the memory directory. Then handle the
+  defect by the rules above. It records only — nothing is gated on it.
+
 Measured on one production project (Claude Code, 10 cycles, 2026-11): 27 fresh
 code reviews, 18 of them with nothing above Minor — and after 6 of those another
 fix round and another fresh review of 15–30 minutes anyway.
@@ -283,6 +291,7 @@ Edit/apply_patch channel cleared by `apd:apd_guard_write` — shell redirects to
 | `max_builder_cycles-exceeded` / `max_reviewer_cycles-exceeded` | First ask why: is the plan complete, the spec ambiguous, the same finding coming back? Then either decompose into 2+ tasks, or lift the budget in place: `apd pipeline raise-cap builder\|reviewer <N> "<reason>"`. **Do NOT edit `max_cycles` in the signed spec** — that forces a spec re-advance, which WIPES `.agents`, destroys the evidence already earned and (on Codex) forces a redundant re-dispatch |
 | `dispatch-budget-exceeded` | CC-only (v7.1): a per-task budget of DISPATCHES by role class, enforced pre-spawn by the CC Agent hook. The Codex runtime has no dispatch hook, so this is honest-inert here — the discipline it enforces (spin off, decompose, do not fix forward past the caps) is yours to keep |
 | `adversarial-before-reviewer` | Dispatch code-reviewer first; advance reviewer; THEN adversarial |
+| `adversarial-before-builder` | Parallel review only: the adversarial pass on record started before the builder step was signed (a pass from before a rollback or re-advance) — dispatch it again on the current diff |
 | `adversarial-agent-missing` | No `adversarial-reviewer` definition and no valid opt-out, so the layer cannot run. Restore the agent (`apd cdx init`) — or, only if the task genuinely qualifies (≤2 R-criteria), declare `adversarial: skip — <reason>`. A missing agent is a setup fault, never an opt-out |
 | `adversarial-unaccounted` | Reached the verifier with no `.adversarial-pending` and no valid opt-out — the layer was dropped rather than run or waived, usually because the agent definition went missing after the reviewer step. Restore it and re-advance the reviewer |
 | `adversarial-summary-without-dispatch` | Recorded a pass with no adversarial start in `.agents` — since v6.36 the phase needs a REAL native subagent (`apd_prepare_dispatch` + `spawn_agent`), not an inline verdict |

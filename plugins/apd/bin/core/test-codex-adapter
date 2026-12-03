@@ -10416,13 +10416,14 @@ else
     fail "supervision gate wiring incomplete in pipeline-advance"; FAILS=$((FAILS + 1))
 fi
 
-# Static D: state lifecycle — both files wiped at ALL FOUR sites (spec re-advance,
-# reset, rollback verifier, rollback reviewer); archived before wipe.
-if [ "$(grep -c 'rm -f.*\.supervision-summary' "$SV_ADVANCE")" -eq 4 ] \
+# Static D: state lifecycle — both files wiped at ALL FIVE sites (spec re-advance,
+# reset, rollback verifier, rollback reviewer, and since v8.1.0 rollback builder —
+# in a parallel run the passes can be on record with only builder.done); archived before wipe.
+if [ "$(grep -c 'rm -f.*\.supervision-summary' "$SV_ADVANCE")" -eq 5 ] \
    && grep -q 'Supervision rationale' "$SV_ADVANCE"; then
-    pass "supervision files wiped at 4 sites + archived in archive_rationale"; FAILS=$FAILS; PASSES=$((PASSES + 1))
+    pass "supervision files wiped at 5 sites + archived in archive_rationale"; FAILS=$FAILS; PASSES=$((PASSES + 1))
 else
-    fail "wipe sites=$(grep -c 'rm -f.*\.supervision-summary' "$SV_ADVANCE") (want 4) or archive missing"; FAILS=$((FAILS + 1))
+    fail "wipe sites=$(grep -c 'rm -f.*\.supervision-summary' "$SV_ADVANCE") (want 5) or archive missing"; FAILS=$((FAILS + 1))
 fi
 
 # Static E: guards + education — pipeline-state allowlist, bash-scope message,
@@ -21075,6 +21076,259 @@ _c162 "process-census.sh, pipeline-advance and pipeline-post-commit parse under 
 _c162 "SPEC names the census, its switch, the run-end field and §162" \
     'grep -q "process-census.sh" "$REPO_ROOT/docs/SPEC.md" && grep -q "APD_ORPHAN_WARN" "$REPO_ROOT/docs/SPEC.md" && grep -q "APD_STALL_WATCH" "$REPO_ROOT/docs/SPEC.md" && grep -q "Locked by §162" "$REPO_ROOT/docs/SPEC.md"'
 rm -rf "$G162_T"
+
+# ═══════════════════════════════════════════════════════════════════
+# §163 — Review mode (parallel review, supervision after a change) and the
+#        escape record (v8.1.0)
+#
+#   A retrospective over 98 cycles of one production project (2026-11-01 …
+#   12-03) put the review layers at 43% of the wall clock and could not say how
+#   much they let through: nothing recorded a defect found later in code an
+#   earlier run had delivered. `apd pipeline escape` records one with the
+#   commit and the run it came from. Two opt-in project switches, frozen at the
+#   spec: REVIEW_ORDER=parallel (the adversarial pass may start beside the
+#   code review) and SUPERVISION_WHEN=after-change (every accepted supervisor
+#   finding in 91 passes came from a run with a change after the adversarial
+#   pass). Without them every gate is as before — those rows are here too.
+# ═══════════════════════════════════════════════════════════════════
+section "163. Review mode (parallel review, supervision after a change) and the escape record (v8.1.0)"
+
+G163_T="$(mktemp -d -t apd-g163.XXXXXX)"; G163_T=$(cd "$G163_T" && pwd -P)
+G163_PA="$APD_PLUGIN_ROOT/bin/core/pipeline-advance"
+G163_TA="$APD_PLUGIN_ROOT/bin/core/track-agent"
+_c163() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+_h163() { date -r "$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
+_pa163() { local d="$1"; shift; ( cd "$d" && APD_PROJECT_DIR="$d" bash "$G163_PA" "$@" ); }
+# _mk163 <name> <config lines> <builder|reviewer> — a project past the builder (or reviewer) step
+_mk163() {
+    local d="$G163_T/$1"
+    mkdir -p "$d/.apd/pipeline" "$d/.claude/agents" "$d/.claude/memory" "$d/tests"
+    printf 'PROJECT_NAME=g163\nMODEL_PROFILE=cruise\n%b\n' "$2" > "$d/.apd/config"
+    printf '# g163\nplan_consistency_gate: off\n**Acceptance criteria:**\n- R1: x\n- R2: y\n' > "$d/.apd/pipeline/spec-card.md"
+    [ -n "${G163_TWO:-}" ] || printf -- '- R3: z\n' >> "$d/.apd/pipeline/spec-card.md"
+    [ -n "${G163_SPEC_EXTRA:-}" ] && printf '%s\n' "$G163_SPEC_EXTRA" >> "$d/.apd/pipeline/spec-card.md"
+    printf '# Plan\n### Agents\n- backend-builder: x\n' > "$d/.apd/pipeline/implementation-plan.md"
+    printf '// @trace R1 R2 R3\n' > "$d/tests/test_g163.py"
+    printf -- '---\nname: backend-builder\nmodel: opus\n---\ntest\n' > "$d/.claude/agents/backend-builder.md"
+    for a in code-reviewer adversarial-reviewer supervisor; do printf -- '---\nname: %s\nmodel: opus\ntools: Read, Glob, Grep, Bash\n---\ntest\n' "$a" > "$d/.claude/agents/$a.md"; done
+    [ -n "${G163_EXTRA_AGENT:-}" ] && printf '%b' "$G163_EXTRA_AGENT" > "$d/.claude/agents/${G163_EXTRA_NAME}.md"
+    [ -n "${G163_DUP:-}" ] && mkdir -p "$d/.apd/agents" && printf -- '---\nname: code-reviewer\nmodel: opus\n---\ntest\n' > "$d/.apd/agents/code-reviewer.md"
+    [ -n "${G163_NOADV:-}" ] && rm -f "$d/.claude/agents/adversarial-reviewer.md"
+    _guide_marker "$d" "g163-task"
+    ( cd "$d" && env APD_PROJECT_DIR="$d" ${G163_RT:+APD_RUNTIME=$G163_RT} bash "$G163_PA" spec "g163-task" ) > "$d.spec.out" 2>&1
+    [ -n "${G163_STALE:-}" ] && { G163_S0=$(head -1 "$d/.apd/pipeline/spec.done" | cut -d'|' -f1); printf '%s|start|adversarial-reviewer|aabbccddeeff3009\n%s|stop|adversarial-reviewer|aabbccddeeff3009\n' "$(_h163 "$G163_S0")" "$(_h163 $((G163_S0 + 4)))" >> "$d/.apd/pipeline/.agents"; echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"; sleep 6; }
+    printf '%s|start|backend-builder|aabbccddeeff1001\n%s|stop|backend-builder|aabbccddeeff1001\n' "$(_v67_ts 1)" "$(_v67_ts 11)" >> "$d/.apd/pipeline/.agents"
+    ( cd "$d" && env APD_PROJECT_DIR="$d" ${G163_BRT:+APD_RUNTIME=$G163_BRT} bash "$G163_PA" builder ) > "$d.builder.out" 2>&1
+    if [ "$3" = reviewer ]; then
+        printf '%s|start|code-reviewer|aabbccddeeff2002\n%s|stop|code-reviewer|aabbccddeeff2002\n' "$(_v67_ts 13)" "$(_v67_ts 23)" >> "$d/.apd/pipeline/.agents"
+        _pa163 "$d" reviewer > "$d.reviewer.out" 2>&1
+    fi
+    printf '%s' "$d"
+}
+_mode163() { head -2 "$1/.apd/pipeline/.review-mode" 2>/dev/null | tr '\n' ' '; }
+
+# ---- 1. the switches, frozen at the spec
+G163_A=$(_mk163 a 'REVIEW_ORDER=parallel\nSUPERVISION_WHEN=after-change' builder)
+_c163 "spec: REVIEW_ORDER=parallel and SUPERVISION_WHEN=after-change are frozen in .review-mode" '[ "$(_mode163 "$G163_A")" = "order=parallel supervision=after-change " ]'
+_c163 "… with the review roles that could not write code when the spec was signed (tools without Write/Edit); the builder is not among them" \
+    'grep -qx "readonly=adversarial-reviewer,code-reviewer,supervisor" "$G163_A/.apd/pipeline/.review-mode"'
+G163_DP=$(G163_DUP=1 _mk163 dp 'SUPERVISION_WHEN=after-change' builder)
+_c163 "a name with one writable definition among several is not read-only (code-reviewer also in .apd/agents without a tools line)" \
+    'grep -q "^readonly=" "$G163_DP/.apd/pipeline/.review-mode" && ! grep "^readonly=" "$G163_DP/.apd/pipeline/.review-mode" | grep -q "code-reviewer"'
+G163_D=$(_mk163 d '' builder)
+_c163 "no keys → the defaults: order=sequential supervision=always" '[ "$(_mode163 "$G163_D")" = "order=sequential supervision=always " ]'
+G163_J=$(_mk163 j 'REVIEW_ORDER=Parallel\nSUPERVISION_WHEN=yes' builder)
+_c163 "only the exact values switch: Parallel / yes → the defaults" '[ "$(_mode163 "$G163_J")" = "order=sequential supervision=always " ]'
+G163_X=$(G163_RT=codex _mk163 x 'REVIEW_ORDER=parallel\nSUPERVISION_WHEN=after-change' builder)
+_c163 "under the Codex runtime the keys do nothing (no CC supervisor, its own adversarial tool)" '[ "$(_mode163 "$G163_X")" = "order=sequential supervision=always " ]'
+_c163 "the orchestrator cannot write .review-mode (not on the pipeline-state allowlist)" \
+    '! ( cd "$G163_A" && APD_PROJECT_DIR="$G163_A" bash "$APD_PLUGIN_ROOT/bin/core/guard-pipeline-state" --file-path "$G163_A/.apd/pipeline/.review-mode" >/dev/null 2>&1 )'
+sed -i.bak 's/^REVIEW_ORDER=parallel$/REVIEW_ORDER=sequential/' "$G163_A/.apd/config" && rm -f "$G163_A/.apd/config.bak"
+_c163 "a config change mid-run does not change the run: still order=parallel after editing .apd/config" '[ "$(_mode163 "$G163_A")" = "order=parallel supervision=after-change " ]'
+sed -i.bak 's/^REVIEW_ORDER=sequential$/REVIEW_ORDER=parallel/' "$G163_A/.apd/config" && rm -f "$G163_A/.apd/config.bak"
+
+# ---- 2. parallel review: the green light at the builder step
+_c163 "parallel: the builder step writes .adversarial-pending and says to dispatch both reviewers in one message" \
+    '[ -f "$G163_A/.apd/pipeline/.adversarial-pending" ] && grep -q "Next (parallel review)" "$G163_A.builder.out"'
+_c163 "sequential: the builder step writes no .adversarial-pending (as before)" '[ ! -f "$G163_D/.apd/pipeline/.adversarial-pending" ] && ! grep -q "parallel review" "$G163_D.builder.out"'
+G163_O=$(G163_TWO=1 G163_SPEC_EXTRA='adversarial: skip — two-line copy fix' _mk163 o 'REVIEW_ORDER=parallel' builder)
+_c163 "parallel with a valid adversarial opt-out: no green light at the builder step" '[ ! -f "$G163_O/.apd/pipeline/.adversarial-pending" ]'
+_ta163() { ( cd "$1" && APD_PROJECT_DIR="$1" bash "$G163_TA" --event SubagentStart --agent-type adversarial-reviewer --agent-id "$2" >/dev/null 2>&1 ); echo $?; }
+_c163 "track-agent: parallel, builder signed, no reviewer.done → the adversarial start is accepted and recorded" \
+    '[ "$(_ta163 "$G163_A" aabbccddeeff9001)" = 0 ] && grep -q "|start|adversarial-reviewer|aabbccddeeff9001" "$G163_A/.apd/pipeline/.agents"'
+_c163 "track-agent: sequential, same state → refused (exit 2), no start recorded (as before)" \
+    '[ "$(_ta163 "$G163_D" aabbccddeeff9002)" = 2 ] && ! grep -q "aabbccddeeff9002" "$G163_D/.apd/pipeline/.agents"'
+G163_P2=$(_mk163 p2 'REVIEW_ORDER=parallel' builder); rm -f "$G163_P2/.apd/pipeline/.adversarial-pending"
+_c163 "track-agent: parallel but no .adversarial-pending → still refused (the second check stands)" '[ "$(_ta163 "$G163_P2" aabbccddeeff9003)" = 2 ]'
+G163_P3=$(_mk163 p3 'REVIEW_ORDER=parallel' builder); rm -f "$G163_P3/.apd/pipeline/builder.done"
+_c163 "track-agent: parallel but no builder.done → refused" '[ "$(_ta163 "$G163_P3" aabbccddeeff9004)" = 2 ]'
+
+G163_NA=$(G163_NOADV=1 _mk163 na 'REVIEW_ORDER=parallel' builder)
+_c163 "parallel without an adversarial-reviewer definition: no green light at the builder step (the reviewer step decides, as before)" '[ -f "$G163_NA/.apd/pipeline/builder.done" ] && [ ! -f "$G163_NA/.apd/pipeline/.adversarial-pending" ]'
+G163_W=$(_mk163 w 'REVIEW_ORDER=parallel' builder); _pa163 "$G163_W" reset >/dev/null 2>&1
+_c163 "reset removes .review-mode; the next spec freezes the config as it is then" \
+    '[ ! -e "$G163_W/.apd/pipeline/.review-mode" ] && sed -i.bak "s/^REVIEW_ORDER=parallel$/REVIEW_ORDER=sequential/" "$G163_W/.apd/config" && rm -f "$G163_W/.apd/config.bak" && printf "# g163\nplan_consistency_gate: off\n**Acceptance criteria:**\n- R1: x\n" > "$G163_W/.apd/pipeline/spec-card.md" && printf "# Plan\n### Agents\n- backend-builder: x\n" > "$G163_W/.apd/pipeline/implementation-plan.md" && _guide_marker "$G163_W" "g163-two" && _pa163 "$G163_W" spec "g163-two" >/dev/null 2>&1 && [ "$(_mode163 "$G163_W")" = "order=sequential supervision=always " ]'
+
+G163_HY=$(G163_BRT=codex _mk163 hy 'REVIEW_ORDER=parallel' builder)
+_c163 "a spec signed by Claude Code with the keys, the builder step run under Codex: no green light (Codex reads the defaults)" '[ -f "$G163_HY/.apd/pipeline/builder.done" ] && [ ! -f "$G163_HY/.apd/pipeline/.adversarial-pending" ]'
+G163_ST=$(G163_STALE=1 _mk163 st 'REVIEW_ORDER=parallel' builder)
+printf '%s|start|code-reviewer|aabbccddeeff2002\n%s|stop|code-reviewer|aabbccddeeff2002\n' "$(_v67_ts 13)" "$(_v67_ts 23)" >> "$G163_ST/.apd/pipeline/.agents"
+_pa163 "$G163_ST" reviewer > /dev/null 2>&1; _pa163 "$G163_ST" verifier > "$G163_ST.verifier.out" 2>&1; G163_STRC=$?
+_c163 "parallel: an adversarial pass that STARTED before the builder step was signed is refused (adversarial-before-builder)" \
+    '[ "$G163_STRC" != 0 ] && grep -q "started BEFORE the builder step was signed" "$G163_ST.verifier.out" && grep -q "|BLOCK|.*|adversarial-before-builder|" "$G163_ST/.claude/memory/guard-audit.log" && [ ! -f "$G163_ST/.apd/pipeline/verifier.done" ]'
+G163_SQ=$(_mk163 sq '' builder)
+echo "ADVERSARIAL:1:1:0" > "$G163_SQ/.apd/pipeline/.adversarial-summary"; echo "stray" > "$G163_SQ/.apd/pipeline/.supervision-summary"
+_pa163 "$G163_SQ" rollback > /dev/null 2>&1
+_c163 "sequential: a builder rollback leaves stray summary files where they are and logs no wiped=1 (exactly v8.0.6)" \
+    '[ -f "$G163_SQ/.apd/pipeline/.adversarial-summary" ] && [ -f "$G163_SQ/.apd/pipeline/.supervision-summary" ] && ! grep -q "step=builder wiped=1" "$G163_SQ/.claude/memory/pipeline-events.log"'
+
+# the verifier's order check: the adversarial pass finished BEFORE reviewer.done
+G163_VS=$(_mk163 vs '' builder); G163_VP=$(_mk163 vp 'REVIEW_ORDER=parallel' builder)
+for G163_V in "$G163_VS" "$G163_VP"; do
+    G163_S0=$(head -1 "$G163_V/.apd/pipeline/builder.done" | cut -d'|' -f1)   # the adversarial pass starts once the builder step is signed
+    printf '%s|start|adversarial-reviewer|aabbccddeeff3003\n%s|stop|adversarial-reviewer|aabbccddeeff3003\n' "$(_h163 "$G163_S0")" "$(_h163 $((G163_S0 + 4)))" >> "$G163_V/.apd/pipeline/.agents"
+    echo "ADVERSARIAL:0:0:0" > "$G163_V/.apd/pipeline/.adversarial-summary"
+done
+sleep 6
+for G163_V in "$G163_VS" "$G163_VP"; do
+    printf '%s|start|code-reviewer|aabbccddeeff2002\n%s|stop|code-reviewer|aabbccddeeff2002\n' "$(_v67_ts 13)" "$(_v67_ts 23)" >> "$G163_V/.apd/pipeline/.agents"
+    _pa163 "$G163_V" reviewer > "$G163_V.reviewer.out" 2>&1
+    _pa163 "$G163_V" verifier > "$G163_V.verifier.out" 2>&1; echo $? > "$G163_V.vrc"
+done
+_c163 "verifier, sequential run, adversarial stop before reviewer.done → BLOCKED adversarial-before-reviewer (as before)" \
+    '[ "$(cat "$G163_VS.vrc")" != 0 ] && grep -q "Adversarial reviewer ran BEFORE reviewer step completed" "$G163_VS.verifier.out"'
+_c163 "verifier, parallel run, the same ledger → the order check does not apply, the step signs" \
+    '[ "$(cat "$G163_VP.vrc")" = 0 ] && ! grep -q "ran BEFORE reviewer" "$G163_VP.verifier.out" && [ -f "$G163_VP/.apd/pipeline/verifier.done" ]'
+
+# rolling the builder step back takes the adversarial pass of a parallel run with it
+G163_R=$(_mk163 r 'REVIEW_ORDER=parallel' builder)
+printf '%s|start|adversarial-reviewer|aabbccddeeff3005\n%s|stop|adversarial-reviewer|aabbccddeeff3005\n' "$(_v67_ts 13)" "$(_v67_ts 23)" >> "$G163_R/.apd/pipeline/.agents"
+echo "ADVERSARIAL:1:1:0" > "$G163_R/.apd/pipeline/.adversarial-summary"; echo "rationale" > "$G163_R/.apd/pipeline/.adversarial-rationale.md"
+( export APD_REVIEW_STATE_TELEMETRY=on; _pa163 "$G163_R" rollback > /dev/null 2>&1 ); G163_RRC=$?
+_c163 "rollback of the builder step in a parallel run: exit 0, builder.done, .adversarial-pending, summary and rationale gone" \
+    '[ "$G163_RRC" = 0 ] && [ ! -f "$G163_R/.apd/pipeline/builder.done" ] && [ ! -f "$G163_R/.apd/pipeline/.adversarial-pending" ] && [ ! -f "$G163_R/.apd/pipeline/.adversarial-summary" ] && [ ! -f "$G163_R/.apd/pipeline/.adversarial-rationale.md" ]'
+_c163 "… and its rollback event says it wiped a review state" 'grep -q "|rollback|rt=cc step=builder wiped=1" "$G163_R/.claude/memory/pipeline-events.log"'
+_c163 "… and what it deleted is kept first in adversarial-rationale-rollbacks.md (with APD_REVIEW_STATE_TELEMETRY=on)" \
+    'grep -q "^## Rolled back " "$G163_R/.claude/memory/adversarial-rationale-rollbacks.md" && grep -q "^ADVERSARIAL:1:1:0" "$G163_R/.claude/memory/adversarial-rationale-rollbacks.md"'
+_pa163 "$G163_D" rollback > /dev/null 2>&1
+_c163 "rollback of the builder step with no adversarial state: no wiped=1 (as before)" \
+    'grep -q "|rollback|rt=cc step=builder" "$G163_D/.claude/memory/pipeline-events.log" && ! grep -q "step=builder wiped=1" "$G163_D/.claude/memory/pipeline-events.log"'
+
+# ---- 3. supervision owed only after a change
+# _sv163 <name> <config> <ledger lines after the adversarial stop> — run the verifier, print its exit code
+_sv163() {
+    local d; d=$(_mk163 "$1" "$2" reviewer)
+    printf '%s|start|adversarial-reviewer|aabbccddeeff3003\n%s|stop|adversarial-reviewer|aabbccddeeff3003\n' "$(_v67_ts 30)" "$(_v67_ts 40)" >> "$d/.apd/pipeline/.agents"
+    [ -n "$3" ] && printf '%b' "$3" >> "$d/.apd/pipeline/.agents"
+    echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"
+    _pa163 "$d" verifier > "$d.verifier.out" 2>&1; echo $? > "$d.vrc"
+}
+_aud163() { cat "$G163_T/$1/.claude/memory/guard-audit.log" 2>/dev/null; }
+_sv163 s1 'SUPERVISION_WHEN=after-change' ''
+_c163 "after-change, nothing after the adversarial pass, no supervisor: the verifier signs, INFO supervision-not-required, no supervision-warn" \
+    '[ "$(cat "$G163_T/s1.vrc")" = 0 ] && _aud163 s1 | grep -q "|INFO|orchestrator|supervision-not-required|" && ! _aud163 s1 | grep -q "supervision-warn" && grep -q "Supervision: not owed" "$G163_T/s1.verifier.out"'
+_sv163 s2 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|backend-builder|aabbccddeeff1010\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1010\n"
+_c163 "after-change, a builder ran after the adversarial pass: supervision is owed — supervision-warn, no not-required" \
+    '_aud163 s2 | grep -q "supervision-warn" && ! _aud163 s2 | grep -q "supervision-not-required"'
+_sv163 s3 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|Explore|aabbccddeeff1011\n$(_v67_ts 55)|stop|Explore|aabbccddeeff1011\n"
+_c163 "after-change, Explore after the adversarial pass: owed (a built-in agent the guards let edit code)" '_aud163 s3 | grep -q "supervision-warn" && ! _aud163 s3 | grep -q "supervision-not-required"'
+_sv163 s4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|code-reviewer|aabbccddeeff2010\n$(_v67_ts 55)|stop|code-reviewer|aabbccddeeff2010\n"
+_c163 "after-change, a code reviewer after the adversarial pass (no code written): not owed" '_aud163 s4 | grep -q "supervision-not-required"'
+# _sv163b <name> <config> <ledger after the code review> — adversarial lines are part of the given ledger
+_sv163b() {
+    local d; d=$(_mk163 "$1" "$2" reviewer)
+    printf '%b' "$3" >> "$d/.apd/pipeline/.agents"
+    echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"
+    _pa163 "$d" verifier > "$d.verifier.out" 2>&1; echo $? > "$d.vrc"
+}
+_sv163b b1 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1012\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1012\n$(_v67_ts 70)|stop|adversarial-reviewer|aabbccddeeff3003\n"
+_c163 "after-change, a fix made WHILE the adversarial pass was running (start 30, fix 45-55, stop 70): owed" '_aud163 b1 | grep -q "supervision-warn" && ! _aud163 b1 | grep -q "supervision-not-required"'
+_sv163b b1r 'SUPERVISION_WHEN=after-change' "$(_v67_ts 26)|start|backend-builder|aabbccddeeff1013\n$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n"
+_c163 "after-change, a builder started before the adversarial pass and never stopped: owed" '_aud163 b1r | grep -q "supervision-warn" && ! _aud163 b1r | grep -q "supervision-not-required"'
+_sv163b b1s 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1014\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1014\n$(_v67_ts 60)|start|adversarial-reviewer|aabbccddeeff3004\n$(_v67_ts 66)|stop|adversarial-reviewer|aabbccddeeff3004\n"
+_c163 "after-change, a second adversarial pass after the fix does not clear it: owed" '_aud163 b1s | grep -q "supervision-warn" && ! _aud163 b1s | grep -q "supervision-not-required"'
+_sv163b b3 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|supervisor|aabbccddeeff4001\n$(_v67_ts 55)|stop|supervisor|aabbccddeeff4001\n"
+_c163 "after-change, a supervisor ran but wrote no summary: judged as before (supervision-warn), not 'not required'" '_aud163 b3 | grep -q "supervision-warn" && ! _aud163 b3 | grep -q "supervision-not-required"'
+G163_EXTRA_NAME=ui-review-fixer G163_EXTRA_AGENT='---\nname: ui-review-fixer\nmodel: opus\ntools: Read, Write, Edit, Bash\n---\ntest\n' _sv163b b4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|ui-review-fixer|aabbccddeeff5001\n$(_v67_ts 55)|stop|ui-review-fixer|aabbccddeeff5001\n"
+_c163 "after-change, a review-named agent that can write (ui-review-fixer with Write/Edit) after the pass: owed" '_aud163 b4 | grep -q "supervision-warn" && ! _aud163 b4 | grep -q "supervision-not-required"'
+G163_EXTRA_NAME=qa-review G163_EXTRA_AGENT='---\nname: qa-review\nmodel: opus\ntools: Read, Grep, Bash\nscope: src/\n---\ntest\n' _sv163b b5 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|qa-review|aabbccddeeff5002\n$(_v67_ts 55)|stop|qa-review|aabbccddeeff5002\n"
+_c163 "after-change, a review role WITH a declared scope (its shell writes reach src/) after the pass: owed, and it is not in readonly=" \
+    '_aud163 b5 | grep -q "supervision-warn" && ! _aud163 b5 | grep -q "supervision-not-required" && ! grep "^readonly=" "$G163_T/b5/.apd/pipeline/.review-mode" | grep -q "qa-review"'
+_sv163 s5 '' ''
+_c163 "default (always), nothing after the adversarial pass: supervision-warn as before, no not-required" \
+    '_aud163 s5 | grep -q "supervision-warn" && ! _aud163 s5 | grep -q "supervision-not-required"'
+G163_L=$(_mk163 l 'SUPERVISION_WHEN=after-change' reviewer)
+_c163 "with no adversarial start on record the change test answers 'changed' (the check is owed)" \
+    'sed -n "/^_changed_after_adversarial() {/,/^}/p" "$G163_PA" > "$G163_T/fn.sh"; PIPELINE_DIR="$G163_L/.apd/pipeline" bash -c "source \"$G163_T/fn.sh\"; _changed_after_adversarial"'
+
+# ---- 4. the escape record
+G163_E="$G163_T/esc"; mkdir -p "$G163_E/src" "$G163_E/.claude/memory" "$G163_E/.apd"
+echo "PROJECT_NAME=esc" > "$G163_E/.apd/config"
+_git163() { git -C "$G163_E" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+_git163 init -q; printf 'one\ntwo\nthree\n' > "$G163_E/src/a.php"; _git163 add -A; _git163 commit -q -m "feat: a (ciklus X1)"
+G163_SHA=$(git -C "$G163_E" rev-parse HEAD); G163_S12=$(printf '%s' "$G163_SHA" | cut -c1-12)
+printf '2026-12-01 10:00:00|v1|1796000000|run-end|rt=cc status=completed disp=1/1/1 head=%s wt=e files=0 ins=0 del=0 untracked=0|X1 origin task\n' "$G163_S12" > "$G163_E/.claude/memory/pipeline-events.log"
+printf 'b1\n' > "$G163_E/src/b.php"; _git163 add -A; _git163 commit -q -m "chore: b by hand"
+G163_SHB=$(git -C "$G163_E" rev-parse HEAD | cut -c1-12)
+_esc163() { ( cd "$G163_E" && APD_PROJECT_DIR="$G163_E" bash "$G163_PA" escape "$@" > "$G163_T/esc.out" 2>&1 ); echo $?; }
+_elog163() { cat "$G163_E/.claude/memory/escapes.log" 2>/dev/null; }
+G163_RC=$(_esc163 src/a.php:2 "a pipe | and
+a newline in the text" adv)
+_c163 "escape <file>:<line>: exit 0, one line naming found_by, the commit that wrote the line and the run that committed it" \
+    '[ "$G163_RC" = 0 ] && [ "$(_elog163 | wc -l | tr -d " ")" = 1 ] && _elog163 | grep -q "|v1|found_by=adv origin=$G163_S12 origin_run=1796000000|src/a.php:2|X1 origin task|feat: a (ciklus X1)|none||"'
+_c163 "… the text keeps to one line and nine fields (a pipe and a newline in it are blanked)" \
+    '[ "$(_elog163 | awk -F"|" "{print NF}")" = 9 ] && _elog163 | grep -q "a pipe   and a newline in the text$"'
+_c163 "… an INFO line in guard-audit.log and the origin printed" \
+    'grep -q "|INFO|orchestrator|escape-recorded|origin=$G163_S12 origin_run=1796000000 by=adv" "$G163_E/.claude/memory/guard-audit.log" && grep -q "Run:    1796000000 — X1 origin task" "$G163_T/esc.out"'
+G163_RC=$(_esc163 src/b.php "found later by a user" user)
+_c163 "a whole file, committed outside any recorded run: origin = its last commit, origin_run=none" \
+    '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "found_by=user origin=$G163_SHB origin_run=none|src/b.php||chore: b by hand|"'
+G163_RC=$(_esc163 src/a.php:2 "no found-by given")
+_c163 "found-by defaults to other" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "found_by=other "'
+printf 'one\nTWO\nthree\n' > "$G163_E/src/a.php"; G163_N=$(_elog163 | wc -l | tr -d ' ')
+G163_RC=$(_esc163 src/a.php:2 "this task's own edit" cr)
+_c163 "an uncommitted line is the work in progress, not an escape: refused, nothing written" \
+    '[ "$G163_RC" = 1 ] && grep -q "is not committed" "$G163_T/esc.out" && [ "$(_elog163 | wc -l | tr -d " ")" = "$G163_N" ]'
+git -C "$G163_E" checkout -q -- src/a.php
+_c163 "refused, nothing written: no text, an unknown found-by, a file that does not exist" \
+    '[ "$(_esc163 src/a.php:1)" = 1 ] && [ "$(_esc163 src/a.php:1 "x" auditor)" = 1 ] && [ "$(_esc163 src/nope.php:1 "x" cr)" = 1 ] && [ "$(_elog163 | wc -l | tr -d " ")" = "$G163_N" ]'
+printf '2026-12-02 10:00:00|v1|1796003600|run-end|rt=cc status=partial disp=1/0/0 head=%s wt=e files=0 ins=0 del=0 untracked=0|X2 abandoned\n' "$G163_S12" >> "$G163_E/.claude/memory/pipeline-events.log"
+G163_RC=$(_esc163 src/a.php:1 "origin with a later partial run on the same head" adv)
+_c163 "a later run that ended without a commit carries the same head: the origin is still the run that committed it" \
+    '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "origin_run=1796000000|src/a.php:1|X1 origin task|"'
+G163_CTB=$(git -C "$G163_E" log -1 --format=%ct "$G163_SHB")
+printf '2026-12-02 11:00:00|v1|%s|run-end|rt=cc status=completed disp=1/1/1 head=%s wt=e files=0 ins=0 del=0 untracked=0|X3 signed after the hand commit\n' "$((G163_CTB + 100))" "$G163_SHB" >> "$G163_E/.claude/memory/pipeline-events.log"
+G163_RC=$(_esc163 src/b.php:1 "a hand commit, a later run that did not make it" user)
+_c163 "a run whose spec was signed after the commit did not make it: a hand commit stays origin_run=none" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "origin=$G163_SHB origin_run=none|src/b.php:1||"'
+mkdir -p "$G163_E/.apd/pipeline/.lock"; G163_RC=$(_esc163 src/a.php:3 "while another step holds the lock" cr)
+_c163 "escape takes no pipeline lock: recorded while another step holds it, the lock left in place" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "while another step holds the lock$" && [ -d "$G163_E/.apd/pipeline/.lock" ]'
+rmdir "$G163_E/.apd/pipeline/.lock"
+printf 'b2\n' >> "$G163_E/src/b.php"; G163_RC=$(_esc163 src/b.php "dirty whole file" user)
+_c163 "a whole file with uncommitted changes: recorded with its last commit, and the output says so" '[ "$G163_RC" = 0 ] && grep -q "the file has uncommitted changes" "$G163_T/esc.out"'
+git -C "$G163_E" checkout -q -- src/b.php
+mv "$G163_E/.claude/memory/escapes.log" "$G163_T/escapes.saved"; ln -s "$G163_E/src/a.php" "$G163_E/.claude/memory/escapes.log"; G163_AB=$(cksum < "$G163_E/src/a.php")
+G163_RC=$(_esc163 src/a.php:1 "through a link" cr)
+_c163 "escapes.log as a symlink: refused, the link target untouched" '[ "$G163_RC" = 1 ] && [ "$(cksum < "$G163_E/src/a.php")" = "$G163_AB" ]'
+rm -f "$G163_E/.claude/memory/escapes.log"; mv "$G163_T/escapes.saved" "$G163_E/.claude/memory/escapes.log"
+G163_NG="$G163_T/nogit"; mkdir -p "$G163_NG/.claude/memory" "$G163_NG/.apd"; echo "PROJECT_NAME=ng" > "$G163_NG/.apd/config"; echo x > "$G163_NG/f.txt"
+_c163 "outside a git checkout: refused with the reason (the origin is a commit), nothing written" \
+    '( cd "$G163_NG" && APD_PROJECT_DIR="$G163_NG" bash "$G163_PA" escape f.txt "x" cr 2>&1 ) | grep -q "escape needs a git checkout" && [ ! -e "$G163_NG/.claude/memory/escapes.log" ]'
+G163_RC=$(_esc163 "$G163_E/src/a.php:3" "absolute path" sup)
+_c163 "an absolute path inside the project is read as the project-relative one" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "|src/a.php:3|"'
+
+# ---- 5. text
+G163_GCC="$REPO_ROOT/skills/apd-pipeline-guide/SKILL.md"; G163_GCX="$APD_PLUGIN_ROOT/skills/apd-pipeline-guide/SKILL.md"
+_c163 "guide (CC + Codex): an escape is recorded with apd pipeline escape and the found-by set the command accepts" \
+    'G163_R=0; for G163_G in "$G163_GCC" "$G163_GCX"; do grep -qF "pipeline escape <file>[:<line>] \"<what was wrong>\" <cr|adv|sup|verify|builder|prod|user|other>" "$G163_G" || G163_R=1; done; [ "$G163_R" = 0 ]'
+_c163 "guide (CC): the review mode section names both switches and where they are frozen" \
+    'grep -q "^### Review mode — two project switches" "$G163_GCC" && grep -q "REVIEW_ORDER=parallel" "$G163_GCC" && grep -q "SUPERVISION_WHEN=after-change" "$G163_GCC" && grep -q "\.review-mode" "$G163_GCC"'
+_c163 "apd usage and pipeline-advance usage list escape" \
+    'grep -q "spinoff-finding/escape/raise-cap" "$APD_PLUGIN_ROOT/bin/apd" && grep -q "pipeline-advance escape <file>" "$G163_PA"'
+_c163 "SPEC names the switches, the escape log and §163" \
+    'grep -q "REVIEW_ORDER" "$REPO_ROOT/docs/SPEC.md" && grep -q "SUPERVISION_WHEN" "$REPO_ROOT/docs/SPEC.md" && grep -q "escapes.log" "$REPO_ROOT/docs/SPEC.md" && grep -q "Locked by §163" "$REPO_ROOT/docs/SPEC.md"'
+_c163 "pipeline-advance and track-agent parse under bash and /bin/bash" \
+    'G163_R=0; for G163_SH in bash /bin/bash; do for G163_FN in core/pipeline-advance core/track-agent; do "$G163_SH" -n "$APD_PLUGIN_ROOT/bin/$G163_FN" 2>/dev/null || G163_R=1; done; done; [ "$G163_R" = 0 ]'
+rm -rf "$G163_T"
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

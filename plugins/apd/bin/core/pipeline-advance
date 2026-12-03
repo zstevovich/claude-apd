@@ -23,7 +23,7 @@ LOCK_DIR="$PIPELINE_DIR/.lock"
 # the lock was refused as if it were a write. They skip the lock; every step
 # that changes state still takes it.
 case "${1:-}" in
-    status|show|review-delta) _PA_READONLY=1 ;;
+    status|show|review-delta|escape) _PA_READONLY=1 ;;   # v8.1.0 escape: appends to the memory dir only
     *)           _PA_READONLY=0 ;;
 esac
 # Clean up legacy lock file (from old flock-based implementation)
@@ -607,6 +607,97 @@ _count_criteria() {
 # not the orchestrator's to shape. One constant; the doc says "fewer than 5".
 ADV_OPT_OUT_MAX_FILES=5
 
+# v8.1.0 — review mode, frozen at the spec advance into `.review-mode` (pipeline
+# state: not on the orchestrator's write allowlist, no bash write). Read from
+# the project config:
+#   REVIEW_ORDER=parallel          the adversarial pass may start as soon as the
+#                                  builder step is signed, beside the code review
+#   SUPERVISION_WHEN=after-change  the supervisor is owed only when an agent that
+#                                  can change code ran after the adversarial pass
+# Anything else, a missing key, or the Codex runtime (no CC supervisor, its own
+# adversarial tool) → the defaults: sequential, always. A spec signed before
+# v8.1.0 has no file → the defaults. Opt-in per project: a project that never
+# sets the keys keeps every layer exactly as before.
+_review_mode_write() {
+    local order=sequential sup=always v
+    if [ "${APD_RUNTIME:-}" != "codex" ]; then
+        v=$(grep '^REVIEW_ORDER=' "$APD_CONFIG_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '[:space:]')
+        [ "$v" = "parallel" ] && order=parallel
+        v=$(grep '^SUPERVISION_WHEN=' "$APD_CONFIG_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '[:space:]')
+        [ "$v" = "after-change" ] && sup=after-change
+    fi
+    # The review roles that cannot write code, judged from the agent files AS
+    # SIGNED: class reviewer/adversarial/supervisor, a tools line without
+    # Write/Edit, AND no declared scope — with no scope guard-bash-scope denies
+    # their shell writes and guard-scope allows only their own memory directory;
+    # with one, `sed -i` and a memory-granted Write reach the code (audit-810
+    # pass 2). A name defined more than once counts as read-only only if EVERY
+    # definition is. Frozen here because Claude Code keeps the definition it
+    # cached at session start — a `tools:` line rewritten mid-run would make a
+    # writer look read-only.
+    local ro="" cand="" wr="" d f t
+    for d in "$APD_AGENTS_DIR" "$PROJECT_DIR/.claude/agents" "$PROJECT_DIR/.apd/agents"; do
+        [ -n "$d" ] && [ -d "$d" ] || continue
+        for f in "$d"/*.md; do
+            [ -f "$f" ] || continue
+            t="${f##*/}"; t="${t%.md}"
+            case "$t" in *[!A-Za-z0-9_.-]*) continue ;; esac
+            if _agent_is_writable "$f" || [ -n "$(_agent_scope_paths "$f" 2>/dev/null)" ]; then
+                wr="$wr,$t,"; continue
+            fi
+            case "$(_dispatch_class_live "$t")" in reviewer|adversarial|supervisor) cand="$cand $t" ;; esac
+        done
+    done
+    for t in $cand; do
+        case "$wr" in *",$t,"*) continue ;; esac
+        case ",$ro," in *",$t,"*) continue ;; esac
+        ro="${ro:+$ro,}$t"
+    done
+    printf 'order=%s\nsupervision=%s\nreadonly=%s\n' "$order" "$sup" "$ro" > "$PIPELINE_DIR/.review-mode"
+}
+
+# _review_mode <order|supervision> → the frozen value, or the default
+_review_mode() {
+    local v=""
+    # A spec signed by Claude Code with the keys and continued under Codex: the
+    # Codex steps read the defaults (audit-810 hybrid note).
+    [ "${APD_RUNTIME:-}" = "codex" ] || v=$(grep "^$1=" "$PIPELINE_DIR/.review-mode" 2>/dev/null | head -1 | cut -d= -f2-)
+    case "$1:$v" in
+        order:parallel|supervision:after-change) printf '%s' "$v" ;;
+        order:*) printf 'sequential' ;;
+        *) printf 'always' ;;
+    esac
+}
+
+# _changed_after_adversarial → 0 (true) when something that can change code
+# ran while or after the adversarial pass looked: any ledger event at or after
+# the FIRST adversarial start of the run, or any such agent still running (a
+# start or resume with no stop after it) — a fix made while the adversarial
+# reviewer was still reading is a change it never saw (audit-810 B1: measuring
+# from its last stop missed exactly the normal parallel flow). Only the review
+# roles frozen at the spec as read-only (`readonly=` in .review-mode) are not a
+# change; everything else — Explore and other built-in agents included, which
+# the guards let edit code — is. No adversarial start on record → true.
+_changed_after_adversarial() {
+    local log="$PIPELINE_DIR/.agents" ro
+    [ -f "$log" ] || return 0
+    ro=$(grep '^readonly=' "$PIPELINE_DIR/.review-mode" 2>/dev/null | head -1 | cut -d= -f2-)
+    awk -F'|' -v ro=",$ro," '
+        { lines[NR] = $0; ts[NR] = $1; ev[NR] = $2; ty[NR] = $3; id[NR] = $4
+          if (first == "" && $2 == "start" && $3 ~ /adversarial/) first = $1 }
+        END {
+            if (first == "") exit 0
+            for (i = 1; i <= NR; i++) {
+                if (ev[i] != "start" && ev[i] != "stop" && ev[i] != "resume") continue
+                if (index(ro, "," ty[i] ",")) continue
+                if (ts[i] >= first) exit 0
+                last[id[i]] = ev[i]
+            }
+            for (k in last) if (last[k] != "stop") exit 0
+            exit 1
+        }' "$log" 2>/dev/null
+}
+
 _adversarial_opt_out_ok() {
     [ -f "$PIPELINE_DIR/spec-card.md" ] || return 1
     # v6.1.2: tolerate markdown bold/italic/list-item prefixes around the
@@ -902,7 +993,7 @@ case "$STEP" in
         # v6.3 audit fix: also wipe .builder-count / .reviewer-count so a new
         # task doesn't inherit cycle counts from a prior task (would block first
         # dispatch with a misleading "task X has hit its budget" message).
-        rm -f "$PIPELINE_DIR"/*.done "$PIPELINE_DIR/verified.timestamp" "$PIPELINE_DIR/.agents" "$PIPELINE_DIR/.trace-summary" "$PIPELINE_DIR/.adversarial-summary" "$PIPELINE_DIR/.adversarial-pending" "$PIPELINE_DIR/.adversarial-rationale.md" "$PIPELINE_DIR/.supervision-summary" "$PIPELINE_DIR/.supervision-rationale.md" "$PIPELINE_DIR/.spec-hash" "$PIPELINE_DIR/.reviewed-files" "$PIPELINE_DIR/.builder-count" "$PIPELINE_DIR/.reviewer-count" "$PIPELINE_DIR/.guide-marker" "$PIPELINE_DIR/.brainstorm-marker" "$PIPELINE_DIR/.deferred-findings" "$PIPELINE_DIR/.builder-cap-override" "$PIPELINE_DIR/.reviewer-cap-override" "$PIPELINE_DIR/.dispatch-cap-override" "$PIPELINE_DIR/.dispatch-classes" "$PIPELINE_DIR/.task-baseline" "$PIPELINE_DIR/.review-resumes" "$PIPELINE_DIR/.dispatch-pending.json" "$PIPELINE_DIR"/.dispatch-agent-*.json
+        rm -f "$PIPELINE_DIR"/*.done "$PIPELINE_DIR/verified.timestamp" "$PIPELINE_DIR/.agents" "$PIPELINE_DIR/.trace-summary" "$PIPELINE_DIR/.adversarial-summary" "$PIPELINE_DIR/.adversarial-pending" "$PIPELINE_DIR/.adversarial-rationale.md" "$PIPELINE_DIR/.supervision-summary" "$PIPELINE_DIR/.supervision-rationale.md" "$PIPELINE_DIR/.spec-hash" "$PIPELINE_DIR/.reviewed-files" "$PIPELINE_DIR/.builder-count" "$PIPELINE_DIR/.reviewer-count" "$PIPELINE_DIR/.guide-marker" "$PIPELINE_DIR/.brainstorm-marker" "$PIPELINE_DIR/.deferred-findings" "$PIPELINE_DIR/.builder-cap-override" "$PIPELINE_DIR/.reviewer-cap-override" "$PIPELINE_DIR/.dispatch-cap-override" "$PIPELINE_DIR/.dispatch-classes" "$PIPELINE_DIR/.review-mode" "$PIPELINE_DIR/.task-baseline" "$PIPELINE_DIR/.review-resumes" "$PIPELINE_DIR/.dispatch-pending.json" "$PIPELINE_DIR"/.dispatch-agent-*.json
         rm -rf "$PIPELINE_DIR/.review-snapshot"   # review resume: the snapshots belong to the task that just ended
         rmdir "$PIPELINE_DIR/.dispatch-prepare.lock" "$PIPELINE_DIR/.dispatch-hook.lock" 2>/dev/null || true
         create_done "spec" "$ARG"
@@ -910,6 +1001,7 @@ case "$STEP" in
         # Freeze spec-card.md — hash for tamper detection
         shasum -a 256 "$PIPELINE_DIR/spec-card.md" | cut -d' ' -f1 > "$PIPELINE_DIR/.spec-hash"
         _dispatch_class_snapshot_write   # v7.1: the budget counts against the classes as signed, not as later edited
+        _review_mode_write               # v8.1.0: REVIEW_ORDER / SUPERVISION_WHEN as signed, not as later edited
         # (v7.0 removed the max_defects snapshot — the field it guarded is gone,
         # and the spec-hash above still freezes the card against direct edits.)
         apd_spec_header "$ARG"
@@ -1209,13 +1301,26 @@ case "$STEP" in
         ELAPSED=$(format_duration $((NOW - SPEC_TS)))
         create_done "builder"
         _write_reviewed_files   # v6.37 #2/#4: task-scoped review list, ready BEFORE reviewer dispatch
+        # v8.1.0 REVIEW_ORDER=parallel: the adversarial pass may start now, beside
+        # the code review — the same requirement the reviewer step decides (an
+        # opt-out or a missing definition leaves it to that step, as before).
+        _B_PARALLEL=""
+        if [ "$(_review_mode order)" = "parallel" ] && ! _adversarial_opt_out_ok && _agent_definition_exists "adversarial-reviewer"; then
+            echo "${NOW}" > "$PIPELINE_DIR/.adversarial-pending"
+            _B_PARALLEL=1
+        fi
         apd_header "Builder Complete" "+$ELAPSED"
         _wall_nudge_emit
         show_pipeline "reviewer"
         # GitHub sync (best-effort)
         bash "$SCRIPT_DIR/gh-sync" builder 2>/dev/null || true
         echo "" >&2
-        echo "    ${D}Next:${R} Review the diff, then advance the reviewer gate" >&2
+        if [ -n "$_B_PARALLEL" ]; then
+            echo "    ${D}Next (parallel review):${R} dispatch the code reviewer AND the adversarial reviewer in one message;" >&2
+            echo "    ${D}triage each as it returns, advance the reviewer gate after the code review, record the adversarial outcome.${R}" >&2
+        else
+            echo "    ${D}Next:${R} Review the diff, then advance the reviewer gate" >&2
+        fi
         _ev_step advance builder
         ;;
 
@@ -1480,8 +1585,10 @@ case "$STEP" in
             exit 1
         fi
 
-        # Verify adversarial ran AFTER reviewer (not parallel)
-        if [ -f "$PIPELINE_DIR/.adversarial-pending" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ] && [ -f "$AGENTS_LOG" ]; then
+        # Verify adversarial ran AFTER reviewer (not parallel). v8.1.0: a run whose
+        # spec froze REVIEW_ORDER=parallel ran them side by side on purpose; what
+        # changed after the adversarial pass is the supervisor's (SUPERVISION_WHEN).
+        if [ "$(_review_mode order)" != "parallel" ] && [ -f "$PIPELINE_DIR/.adversarial-pending" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ] && [ -f "$AGENTS_LOG" ]; then
             REVIEWER_TS=$(head -1 "$PIPELINE_DIR/reviewer.done" | cut -d'|' -f1)
             ADV_STOP=$(grep "|stop|adversarial-reviewer|" "$AGENTS_LOG" 2>/dev/null | tail -1 | cut -d'|' -f1)
             if [ -n "$ADV_STOP" ] && [ -n "$REVIEWER_TS" ]; then
@@ -1503,6 +1610,33 @@ case "$STEP" in
                     echo "  Adversarial must review the FINAL code after reviewer fixes." >&2
                     echo "  Re-dispatch adversarial-reviewer after reviewer is done." >&2
                     log_block "adversarial-before-reviewer" "adversarial-reviewer"
+                    exit 1
+                fi
+            fi
+        fi
+
+        # v8.1.0 parallel run: the order check above does not apply, so its other
+        # half is kept here — the adversarial pass on record must have STARTED
+        # after the builder step was signed. A pass from before a rollback or a
+        # builder re-advance judged an output that is no longer the one on disk
+        # (audit-810 B2). Fail-closed on an unreadable timestamp, as above.
+        if [ "$(_review_mode order)" = "parallel" ] && [ -f "$PIPELINE_DIR/.adversarial-pending" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ] && [ -f "$AGENTS_LOG" ]; then
+            BUILDER_TS=$(head -1 "$PIPELINE_DIR/builder.done" 2>/dev/null | cut -d'|' -f1)
+            ADV_START=$(grep "|start|adversarial-reviewer|" "$AGENTS_LOG" 2>/dev/null | tail -1 | cut -d'|' -f1)
+            if [ -n "$ADV_START" ] && [ -n "$BUILDER_TS" ]; then
+                ADV_SEPOCH=$(date -j -f "%Y-%m-%d %H:%M:%S" "$ADV_START" +%s 2>/dev/null || date -d "$ADV_START" +%s 2>/dev/null || echo 0)
+                if [ "$ADV_SEPOCH" -le 0 ] 2>/dev/null; then
+                    echo "BLOCKED: adversarial-reviewer timestamp unparseable ('$ADV_START')." >&2
+                    log_block "adversarial-timestamp-unparseable" "adversarial-reviewer"
+                    exit 1
+                fi
+                if [ "$ADV_SEPOCH" -lt "$BUILDER_TS" ] 2>/dev/null; then
+                    echo "BLOCKED: the adversarial pass on record started BEFORE the builder step was signed." >&2
+                    echo "" >&2
+                    echo "  Parallel review (REVIEW_ORDER=parallel): the pass judged a builder output from" >&2
+                    echo "  before a rollback or a re-advance. Dispatch the adversarial reviewer again on" >&2
+                    echo "  the current diff, record its outcome, then advance the verifier gate." >&2
+                    log_block "adversarial-before-builder" "adversarial-reviewer"
                     exit 1
                 fi
             fi
@@ -1765,6 +1899,18 @@ function _check() {
             # flip for hybrid Codex projects). Codex-native supervisor path = deferred.
             if [ "${APD_AUDIT_SYNTHETIC:-}" = "1" ]; then _sgt=SYNTHETIC; else _sgt=INFO; fi
             [ -d "$MEMORY_DIR" ] && echo "$(date +"%Y-%m-%d %H:%M:%S")|${_sgt}|orchestrator|supervision-not-applicable|runtime=codex profile=$SUP_PROFILE" >> "$MEMORY_DIR/guard-audit.log"
+        elif [ -n "$SUP_ROW" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ] && [ "$(_review_mode supervision)" = "after-change" ] \
+             && [ ! -f "$PIPELINE_DIR/.supervision-summary" ] && ! grep -q "|start|supervisor|" "$PIPELINE_DIR/.agents" 2>/dev/null \
+             && ! _changed_after_adversarial; then
+            # v8.1.0 SUPERVISION_WHEN=after-change (frozen at the spec): nothing that
+            # can change code ran after the adversarial pass, so the diff it would
+            # judge is the one the code review and the adversarial pass already did.
+            # Measured on one project before this switch existed: every supervisor
+            # finding accepted in 91 passes came from a run with a change after the
+            # adversarial pass. A supervisor that ran anyway is judged as before.
+            if [ "${APD_AUDIT_SYNTHETIC:-}" = "1" ]; then _sgt=SYNTHETIC; else _sgt=INFO; fi
+            [ -d "$MEMORY_DIR" ] && echo "$(date +"%Y-%m-%d %H:%M:%S")|${_sgt}|orchestrator|supervision-not-required|no code change after the adversarial pass (SUPERVISION_WHEN=after-change) profile=$SUP_PROFILE" >> "$MEMORY_DIR/guard-audit.log"
+            ok "Supervision: not owed — no code change after the adversarial pass (SUPERVISION_WHEN=after-change)"
         elif [ -n "$SUP_ROW" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ]; then
             SUP_MODE="$SUPERVISION_GATE_DEFAULT"
             if [ "${APD_SUPERVISION_GATE:-}" = "strict" ]; then
@@ -2243,7 +2389,7 @@ EOF
         # .agents was already archived above (before metrics write).
         # GitHub sync — mark done (best-effort, before cleanup removes .gh-issue)
         bash "$SCRIPT_DIR/gh-sync" done 2>/dev/null || true
-        rm -f "$PIPELINE_DIR"/*.done "$PIPELINE_DIR/verified.timestamp" "$PIPELINE_DIR/.agents" "$PIPELINE_DIR/.trace-summary" "$PIPELINE_DIR/.adversarial-summary" "$PIPELINE_DIR/.adversarial-pending" "$PIPELINE_DIR/.adversarial-rationale.md" "$PIPELINE_DIR/.supervision-summary" "$PIPELINE_DIR/.supervision-rationale.md" "$PIPELINE_DIR/spec-card.md" "$PIPELINE_DIR/implementation-plan.md" "$PIPELINE_DIR/.spec-hash" "$PIPELINE_DIR/.spec-max-defects-history" "$PIPELINE_DIR/.builder-count" "$PIPELINE_DIR/.reviewer-count" "$PIPELINE_DIR/.reviewed-files" "$PIPELINE_DIR/.guarded-writes" "$PIPELINE_DIR/.guide-marker" "$PIPELINE_DIR/.brainstorm-marker" "$PIPELINE_DIR/.deferred-findings" "$PIPELINE_DIR/.builder-cap-override" "$PIPELINE_DIR/.reviewer-cap-override" "$PIPELINE_DIR/.dispatch-cap-override" "$PIPELINE_DIR/.dispatch-classes" "$PIPELINE_DIR/.task-baseline" "$PIPELINE_DIR/.review-resumes" "$PIPELINE_DIR/.dispatch-pending.json" "$PIPELINE_DIR"/.dispatch-agent-*.json
+        rm -f "$PIPELINE_DIR"/*.done "$PIPELINE_DIR/verified.timestamp" "$PIPELINE_DIR/.agents" "$PIPELINE_DIR/.trace-summary" "$PIPELINE_DIR/.adversarial-summary" "$PIPELINE_DIR/.adversarial-pending" "$PIPELINE_DIR/.adversarial-rationale.md" "$PIPELINE_DIR/.supervision-summary" "$PIPELINE_DIR/.supervision-rationale.md" "$PIPELINE_DIR/spec-card.md" "$PIPELINE_DIR/implementation-plan.md" "$PIPELINE_DIR/.spec-hash" "$PIPELINE_DIR/.spec-max-defects-history" "$PIPELINE_DIR/.builder-count" "$PIPELINE_DIR/.reviewer-count" "$PIPELINE_DIR/.reviewed-files" "$PIPELINE_DIR/.guarded-writes" "$PIPELINE_DIR/.guide-marker" "$PIPELINE_DIR/.brainstorm-marker" "$PIPELINE_DIR/.deferred-findings" "$PIPELINE_DIR/.builder-cap-override" "$PIPELINE_DIR/.reviewer-cap-override" "$PIPELINE_DIR/.dispatch-cap-override" "$PIPELINE_DIR/.dispatch-classes" "$PIPELINE_DIR/.review-mode" "$PIPELINE_DIR/.task-baseline" "$PIPELINE_DIR/.review-resumes" "$PIPELINE_DIR/.dispatch-pending.json" "$PIPELINE_DIR"/.dispatch-agent-*.json
         rm -rf "$PIPELINE_DIR/.review-snapshot"   # review resume: the snapshots belong to the task that just ended
         rmdir "$PIPELINE_DIR/.dispatch-prepare.lock" "$PIPELINE_DIR/.dispatch-hook.lock" 2>/dev/null || true
         # Reset completed cleanly — drop the in-progress marker.
@@ -2334,7 +2480,9 @@ EOF
                 # delete is kept first (once, in its own file); the rollback
                 # event itself is written after the step's own deletions.
                 _ev_capture
-                case "$step" in verifier|reviewer) _ev_archive_rollback ;; esac
+                _RB_WIPED=""
+                case "$step" in verifier|reviewer) _RB_WIPED=1 ;; builder) [ "$(_review_mode order)" = "parallel" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ] && _RB_WIPED=1 ;; esac
+                case "$_RB_WIPED" in 1) _ev_archive_rollback ;; esac
                 rm -f "$PIPELINE_DIR/$step.done"
                 # If verifier rolled back, also remove cache timestamp and trace summary.
                 # Supervision state falls too — it judged a FINAL diff that is no
@@ -2345,12 +2493,16 @@ EOF
                 # mis-reports "Adversarial ran BEFORE reviewer step completed" when
                 # the real problem is the summary is from the previous run.
                 [ "$step" = "reviewer" ] && rm -f "$PIPELINE_DIR/.adversarial-pending" "$PIPELINE_DIR/.reviewed-files" "$PIPELINE_DIR/.adversarial-summary" "$PIPELINE_DIR/.adversarial-rationale.md" "$PIPELINE_DIR/.supervision-summary" "$PIPELINE_DIR/.supervision-rationale.md"
+                # v8.1.0: in a parallel run the adversarial pass can be on record with
+                # only builder.done signed — rolling the builder step back takes it
+                # (and its green light) with it; in a sequential run none exist yet.
+                [ "$step" = "builder" ] && [ "$(_review_mode order)" = "parallel" ] && rm -f "$PIPELINE_DIR/.adversarial-pending" "$PIPELINE_DIR/.adversarial-summary" "$PIPELINE_DIR/.adversarial-rationale.md" "$PIPELINE_DIR/.supervision-summary" "$PIPELINE_DIR/.supervision-rationale.md"
                 # implementation-plan.md is NOT deleted on rollback — it's part of the frozen spec
                 apd_header "Rollback: $step"
                 show_pipeline "$step"
-                case "$step" in
-                    verifier|reviewer) _ev_step rollback "$step" "wiped=1" ;;
-                    *)                 _ev_step rollback "$step" ;;
+                case "$_RB_WIPED" in
+                    1) _ev_step rollback "$step" "wiped=1" ;;
+                    *) _ev_step rollback "$step" ;;
                 esac
                 ROLLED_BACK=true
                 break
@@ -2583,6 +2735,102 @@ EOF
         echo "  It will NOT be crammed into this run. Continue the current pipeline in scope;"
         echo "  open the spinoff as its own task (spec + fresh adversarial + red-green) next."
         echo "  Backlog: apd pipeline show deferred"
+        ;;
+
+    escape)
+        # v8.1.0 — a defect found in code an earlier, committed run delivered: a
+        # review finding on lines this task did not write, a failing check, a
+        # production or user report. Nothing recorded these, so how much a
+        # pipeline lets through could not be measured — only what each layer
+        # caught. The origin is not typed by hand: `git blame` names the commit
+        # that last wrote the line (`git log` for a whole file), and the run-end
+        # event whose `head=` is that commit names the run and its task
+        # (`_ev_run_of_commit`, the one reader of the events log — it names a
+        # run in another record and decides nothing). A
+        # commit with no run-end on record (made outside a pipeline, or before
+        # v7.4 telemetry) is recorded with `origin_run=none`. Works with or
+        # without an active pipeline. Records only; decides nothing.
+        ESC_LOC="$ARG"; ESC_WHAT="$ARG2"; ESC_BY="${ARG3:-other}"
+        if [ -z "$ESC_LOC" ] || [ -z "$ESC_WHAT" ]; then
+            echo "BLOCKED: escape needs a location AND what was wrong." >&2
+            echo "" >&2
+            echo "  Usage: apd pipeline escape <file>[:<line>] \"<what was wrong>\" [cr|adv|sup|verify|builder|prod|user|other]" >&2
+            echo "  Example: apd pipeline escape src/Service/Webhook.php:142 \\" >&2
+            echo "    \"response body buffered without a limit; a huge reply exhausts memory\" adv" >&2
+            echo "" >&2
+            echo "  For a defect in code an EARLIER run delivered — not for this task's own change." >&2
+            exit 1
+        fi
+        case "$ESC_BY" in cr|adv|sup|verify|builder|prod|user|other) ;;
+            *) echo "BLOCKED: found-by must be one of cr|adv|sup|verify|builder|prod|user|other (got '$ESC_BY')." >&2; exit 1 ;;
+        esac
+        if [ -z "${MEMORY_DIR:-}" ] || [ ! -d "$MEMORY_DIR" ]; then
+            echo "BLOCKED: no memory dir resolved — cannot record the escape." >&2
+            exit 1
+        fi
+        if ! command -v git >/dev/null 2>&1 || ! git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            echo "BLOCKED: escape needs a git checkout — the origin is the commit that wrote the line." >&2
+            exit 1
+        fi
+        ESC_FILE="$ESC_LOC"; ESC_LINE=""
+        case "$ESC_LOC" in
+            *:[0-9]*) _el="${ESC_LOC##*:}"
+                      case "$_el" in *[!0-9]*) ;; *) ESC_LINE="$_el"; ESC_FILE="${ESC_LOC%:*}" ;; esac ;;
+        esac
+        case "$ESC_FILE" in "$PROJECT_DIR"/*) ESC_FILE="${ESC_FILE#"$PROJECT_DIR"/}" ;; esac
+        if [ ! -f "$PROJECT_DIR/$ESC_FILE" ]; then
+            echo "BLOCKED: no such file in the project: $ESC_FILE" >&2
+            exit 1
+        fi
+        if [ -n "$ESC_LINE" ]; then
+            ESC_SHA=$(git -C "$PROJECT_DIR" blame -L "$ESC_LINE,$ESC_LINE" --porcelain -- "$ESC_FILE" 2>/dev/null | head -1 | cut -d' ' -f1)
+        else
+            ESC_SHA=$(git -C "$PROJECT_DIR" log -1 --format=%H -- "$ESC_FILE" 2>/dev/null)
+        fi
+        case "$ESC_SHA" in
+            '') echo "BLOCKED: git names no commit for $ESC_LOC (not committed, or no such line)." >&2; exit 1 ;;
+            0000000000000000000000000000000000000000)
+                echo "BLOCKED: $ESC_LOC is not committed — it is a change of the work in progress, not an escape." >&2
+                echo "  Fix it in this run, or spin it off (apd pipeline spinoff-finding)." >&2
+                exit 1 ;;
+        esac
+        ESC_SHA12=$(printf '%s' "$ESC_SHA" | cut -c1-12)
+        ESC_ORIGIN=$(_ev_run_of_commit "$ESC_SHA12" "$(git -C "$PROJECT_DIR" log -1 --format=%ct "$ESC_SHA" 2>/dev/null)")
+        ESC_ORUN="${ESC_ORIGIN%%|*}"; ESC_OTASK="${ESC_ORIGIN#*|}"
+        [ -n "$ESC_ORIGIN" ] || { ESC_ORUN=none; ESC_OTASK=""; }
+        ESC_SUBJ=$(git -C "$PROJECT_DIR" log -1 --format=%s "$ESC_SHA" 2>/dev/null)
+        ESC_CUR=none; ESC_CTASK=""
+        if [ -f "$PIPELINE_DIR/spec.done" ]; then
+            ESC_CUR=$(head -1 "$PIPELINE_DIR/spec.done" | cut -d'|' -f1); ESC_CTASK=$(head -1 "$PIPELINE_DIR/spec.done" | cut -d'|' -f3)
+        fi
+        _esc_clean() { local t="$1"; t=${t//$'\n'/ }; t=${t//$'\r'/ }; t=${t//|/ }; printf '%s' "$t"; }
+        ESC_LOG="$MEMORY_DIR/escapes.log"
+        if [ -L "$ESC_LOG" ] || { [ -e "$ESC_LOG" ] && [ ! -f "$ESC_LOG" ]; }; then
+            echo "BLOCKED: $ESC_LOG is a link or not a regular file — the escape was NOT recorded." >&2
+            exit 1
+        fi
+        if ! printf '%s|v1|found_by=%s origin=%s origin_run=%s|%s|%s|%s|%s|%s|%s\n' \
+                "$(date +"%Y-%m-%d %H:%M:%S")" "$ESC_BY" "$ESC_SHA12" "$ESC_ORUN" \
+                "$(_esc_clean "$ESC_FILE${ESC_LINE:+:$ESC_LINE}")" "$(_esc_clean "$ESC_OTASK")" "$(_esc_clean "$ESC_SUBJ")" \
+                "$ESC_CUR" "$(_esc_clean "$ESC_CTASK")" "$(_esc_clean "$ESC_WHAT")" >> "$ESC_LOG" 2>/dev/null; then
+            echo "BLOCKED: $ESC_LOG could not be written — the escape was NOT recorded." >&2
+            exit 1
+        fi
+        if [ "${APD_AUDIT_SYNTHETIC:-}" = "1" ]; then _st=SYNTHETIC; else _st=INFO; fi
+        echo "$(date +"%Y-%m-%d %H:%M:%S")|${_st}|orchestrator|escape-recorded|origin=$ESC_SHA12 origin_run=$ESC_ORUN by=$ESC_BY" >> "$MEMORY_DIR/guard-audit.log"
+        echo ""
+        echo "  Recorded an escape → $ESC_LOG"
+        echo "  Origin: $ESC_SHA12 ${ESC_SUBJ:+— $ESC_SUBJ}"
+        if [ "$ESC_ORUN" = none ]; then
+            echo "  Run:    none on record (a commit made outside a pipeline, or before run telemetry)"
+        else
+            echo "  Run:    $ESC_ORUN — $ESC_OTASK"
+        fi
+        # plumbing: `git diff` refreshes and rewrites .git/index, and escape takes no lock
+        if [ -z "$ESC_LINE" ] && ! git -C "$PROJECT_DIR" diff-index --quiet HEAD -- "$ESC_FILE" 2>/dev/null; then
+            echo "  Note:   the file has uncommitted changes; the origin is its last commit — give a line to be exact."
+        fi
+        echo "  Then handle the defect as usual: fix it in scope, or spin it off."
         ;;
 
     lesson)
@@ -2893,6 +3141,7 @@ EOF
         echo "  pipeline-advance review-delta [agent-id]          # what changed since a code reviewer looked (APD_REVIEW_RESUME)" >&2
         echo "  pipeline-advance reconstruct-agents       # rebuild .agents from CC transcripts (hook-failure recovery)" >&2
         echo "  pipeline-advance spinoff-finding <id> \"<reason>\"  # defer an accepted out-of-scope finding to a follow-up task" >&2
+        echo "  pipeline-advance escape <file>[:<line>] \"<what>\" [found-by]  # a defect an earlier run delivered" >&2
         echo "  pipeline-advance rollback" >&2
         echo "  pipeline-advance init \"Description\"     # First setup only" >&2
         echo "" >&2

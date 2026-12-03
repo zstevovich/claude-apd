@@ -252,10 +252,47 @@ and the supervisor.
   Dispatch one only when a fix reached a file outside `.reviewed-files` with
   more than a test or a few lines.
 
+- **A defect in code an earlier run delivered is an escape — record it first.**
+  A finding on lines this task did not write (the reviewer calls it
+  pre-existing, or `git blame` names an earlier commit), a failing check traced
+  to such code, or a defect the user or production reports:
+  `bash .claude/bin/apd pipeline escape <file>[:<line>] "<what was wrong>" <cr|adv|sup|verify|builder|prod|user|other>`.
+  APD finds the commit that wrote the line and the run that committed it, and
+  appends both to `escapes.log` in the memory directory. Then handle the
+  defect by the rules above (fix it if it is Critical or Important and in
+  scope, otherwise spin it off). It records only — nothing is gated on it; it is
+  the one number that says how much the pipeline lets through.
+
 Measured on one production project (10 cycles, 2026-11): 27 fresh code
 reviews, 18 of them with nothing above Minor — and after 6 of those another fix
 round and another fresh review of 15–30 minutes anyway. One cycle ran six fresh
 reviews; the last three came after a "PASS — no findings".
+
+### Review mode — two project switches (v8.1.0, Claude Code only)
+
+Set by the project owner in `.apd/config`; frozen when the spec is signed
+(`.apd/pipeline/.review-mode`), so a change mid-run applies to the next task.
+Neither is set by default, and without them every step below is as described
+above.
+
+- `REVIEW_ORDER=parallel` — after `apd pipeline builder` the adversarial pass
+  may start at once: dispatch the code reviewer AND the adversarial reviewer in
+  ONE message. Triage each as it returns by the rules above. Advance the
+  reviewer gate when the code review ends; record the adversarial outcome as
+  usual. A fix made after the adversarial pass STARTED (a code-review Important
+  fixed while it was still reading, or an adversarial finding) is judged by the
+  supervisor on the final diff. The verifier refuses an adversarial pass that
+  started before the builder step was last signed (`adversarial-before-builder`).
+- `SUPERVISION_WHEN=after-change` — the supervisor is owed only when something
+  that can change code ran from the moment the adversarial pass started (or is
+  still running). Only the review roles that were read-only when the spec was
+  signed (a `tools:` line without Write/Edit and no declared scope) do not
+  count; any other agent, Explore included, does. With no such run the verifier records
+  `supervision-not-required` and goes on; do not dispatch one. With a change,
+  dispatch it as always — and a supervisor that ran is judged as always.
+  Measured before the switch existed (one project, 91 supervisor passes): every
+  accepted supervisor finding came from a run with a change after the
+  adversarial pass.
 
 ## Supervision contract (v6.30; topology fixed in v7.0)
 
@@ -372,6 +409,7 @@ redirects to `.apd/pipeline/` are blocked by design.
 | `rationale-malformed-fields` | Every block needs all three of `**Severity:**` / `**Status:**` / `**Rationale:**`, and a dismissal needs ≥40 chars of reasoning |
 | `max_builder_cycles-exceeded` / `max_reviewer_cycles-exceeded` | First ask why: is the plan complete, the spec ambiguous, the same finding coming back? Then either decompose into 2+ tasks, or lift the budget in place: `apd pipeline raise-cap builder\|reviewer <N> "<reason>"`. **Do NOT edit `max_cycles` in the signed spec** — that forces a spec re-advance, which WIPES `.agents` and destroys the builder/reviewer evidence already earned |
 | `adversarial-before-reviewer` | Dispatch code-reviewer first; advance reviewer; THEN adversarial |
+| `adversarial-before-builder` | Parallel review only: the adversarial pass on record started before the builder step was signed (a pass from before a rollback or re-advance) — dispatch it again on the current diff |
 | `adversarial-agent-missing` | No `adversarial-reviewer` definition and no valid opt-out, so the layer cannot run. Restore the agent (`/apd-setup`) — or, only if the task genuinely qualifies (≤2 R-criteria), declare `adversarial: skip — <reason>`. A missing agent is a setup fault, never an opt-out |
 | `adversarial-unaccounted` | Reached the verifier with no `.adversarial-pending` and no valid opt-out — the layer was dropped rather than run or waived, usually because the agent definition went missing after the reviewer step. Restore it and re-advance the reviewer |
 | `adversarial-summary-without-dispatch` | Summary written with no adversarial start in `.agents` — dispatch the agent for real. (If it DID run and only its stop is missing, that is a dropped hook: `apd pipeline reconstruct-agents`) |

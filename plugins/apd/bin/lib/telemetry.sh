@@ -511,6 +511,28 @@ _ev_archive_rollback() {
     return 0
 }
 
+# _ev_run_of_commit <sha12> [commit epoch] → `<run>|<task>` of the run that committed it (see
+# below); nothing when none is on record (or no
+# log). v8.1.0, for `apd pipeline escape`: the one place anything reads an event
+# back, to NAME the run a defect came from in another record — no gate, guard,
+# report or hook reads it, and no step decides anything on it.
+_ev_run_of_commit() {
+    local f
+    f=$(_ev_file)
+    [ -f "$f" ] || return 0
+    # The run that MADE the commit is the first run-end with that head and
+    # status=completed; later runs that ended without a commit (partial,
+    # superseded) carry the same head (audit-810 C1). Without a completed one,
+    # the first match.
+    # A run whose spec was signed AFTER the commit cannot have made it — a commit
+    # made by hand, then a run that ended without committing (audit-810 pass 2).
+    awk -F'|' -v h="head=$1" -v ct="${2:-}" '$4 == "run-end" && index(" " $5 " ", " " h " ") && (ct == "" || $3 + 0 <= ct + 0) {
+            if (any == "") any = $3 "|" $6
+            if (done == "" && index(" " $5 " ", " status=completed ")) done = $3 "|" $6 }
+        END { o = (done != "") ? done : any; if (o != "") print o }' "$f" 2>/dev/null
+    return 0
+}
+
 # _ev_run_end <status> — the run has left the pipeline directory (reset, or a
 # spec advance over a run that was never reset). Needs `_ev_capture` from before
 # the deletion; once per run. `blocks=` counts the BLOCK lines guard-audit.log

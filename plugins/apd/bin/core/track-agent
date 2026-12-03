@@ -83,7 +83,11 @@ case "$EVENT" in
     # dispatched out of order. Runs BEFORE the start event is logged so a
     # blocked dispatch leaves no fake start in .agents.
     if echo "$AGENT_TYPE" | grep -qiE 'adversarial'; then
-        if [ ! -f "$PIPELINE_DIR/reviewer.done" ]; then
+        # v8.1.0: REVIEW_ORDER=parallel, frozen at the spec in .review-mode, lets the
+        # adversarial pass start once the builder step is signed (the builder step
+        # then writes .adversarial-pending — the second check below still applies).
+        if [ ! -f "$PIPELINE_DIR/reviewer.done" ] \
+           && ! { [ -f "$PIPELINE_DIR/builder.done" ] && grep -qx 'order=parallel' "$PIPELINE_DIR/.review-mode" 2>/dev/null; }; then
             echo "" >&2
             echo "  ${RED}${B}BLOCKED:${R} ${RED}adversarial-reviewer dispatched before reviewer.done.${R}" >&2
             echo "  ${RED}Pipeline order: builder → reviewer (signs reviewer.done) → adversarial → verifier${R}" >&2
