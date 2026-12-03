@@ -635,17 +635,29 @@ _review_mode_write() {
     # definition is. Frozen here because Claude Code keeps the definition it
     # cached at session start — a `tools:` line rewritten mid-run would make a
     # writer look read-only.
-    local ro="" cand="" wr="" d f t
+    # v8.1.1 (security review of v8.1.0): keyed on BOTH the file name and the
+    # frontmatter `name:` — the ledger records `name:`, so a writable `x.md`
+    # declaring `name: code-reviewer` beside a read-only `code-reviewer.md` made
+    # the name read-only — and a definition counts as read-only only while it is
+    # unchanged since the session started (`_agent_def_unchanged_since_session`).
+    local ro="" cand="" wr="" d f t n nm names
     for d in "$APD_AGENTS_DIR" "$PROJECT_DIR/.claude/agents" "$PROJECT_DIR/.apd/agents"; do
         [ -n "$d" ] && [ -d "$d" ] || continue
         for f in "$d"/*.md; do
             [ -f "$f" ] || continue
-            t="${f##*/}"; t="${t%.md}"
-            case "$t" in *[!A-Za-z0-9_.-]*) continue ;; esac
-            if _agent_is_writable "$f" || [ -n "$(_agent_scope_paths "$f" 2>/dev/null)" ]; then
-                wr="$wr,$t,"; continue
+            t="${f##*/}"; t="${t%.md}"; n=$(_agent_fm_name "$f")
+            names=""
+            for nm in "$t" "$n"; do
+                case "$nm" in ''|*[!A-Za-z0-9_.-]*) continue ;; esac
+                case " $names " in *" $nm "*) ;; *) names="$names $nm" ;; esac
+            done
+            if _agent_is_writable "$f" || [ -n "$(_agent_scope_paths "$f" 2>/dev/null)" ] || ! _agent_def_unchanged_since_session "$f"; then
+                for nm in $names; do wr="$wr,$nm,"; done
+                continue
             fi
-            case "$(_dispatch_class_live "$t")" in reviewer|adversarial|supervisor) cand="$cand $t" ;; esac
+            for nm in $names; do
+                case "$nm" in *adversarial*|supervisor|*review*) cand="$cand $nm" ;; esac
+            done
         done
     done
     for t in $cand; do

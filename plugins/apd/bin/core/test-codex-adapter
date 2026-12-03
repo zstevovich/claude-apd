@@ -21113,6 +21113,9 @@ _mk163() {
     for a in code-reviewer adversarial-reviewer supervisor; do printf -- '---\nname: %s\nmodel: opus\ntools: Read, Glob, Grep, Bash\n---\ntest\n' "$a" > "$d/.claude/agents/$a.md"; done
     [ -n "${G163_EXTRA_AGENT:-}" ] && printf '%b' "$G163_EXTRA_AGENT" > "$d/.claude/agents/${G163_EXTRA_NAME}.md"
     [ -n "${G163_DUP:-}" ] && mkdir -p "$d/.apd/agents" && printf -- '---\nname: code-reviewer\nmodel: opus\n---\ntest\n' > "$d/.apd/agents/code-reviewer.md"
+    # v8.1.1: what the session loaded — the spec trusts a read-only definition only while it is unchanged since then
+    [ -n "${G163_NOSNAP:-}" ] || ( export PROJECT_DIR="$d" PIPELINE_DIR="$d/.apd/pipeline" APD_AGENTS_DIR="$d/.claude/agents"; source "$APD_PLUGIN_ROOT/bin/lib/agent-scope.sh"; _agent_defs_snapshot_write )
+    [ -n "${G163_AFTER_SNAP:-}" ] && eval "$G163_AFTER_SNAP"
     [ -n "${G163_NOADV:-}" ] && rm -f "$d/.claude/agents/adversarial-reviewer.md"
     _guide_marker "$d" "g163-task"
     ( cd "$d" && env APD_PROJECT_DIR="$d" ${G163_RT:+APD_RUNTIME=$G163_RT} bash "$G163_PA" spec "g163-task" ) > "$d.spec.out" 2>&1
@@ -21260,6 +21263,29 @@ _c163 "default (always), nothing after the adversarial pass: supervision-warn as
 G163_L=$(_mk163 l 'SUPERVISION_WHEN=after-change' reviewer)
 _c163 "with no adversarial start on record the change test answers 'changed' (the check is owed)" \
     'sed -n "/^_changed_after_adversarial() {/,/^}/p" "$G163_PA" > "$G163_T/fn.sh"; PIPELINE_DIR="$G163_L/.apd/pipeline" bash -c "source \"$G163_T/fn.sh\"; _changed_after_adversarial"'
+
+# ---- 3b. v8.1.1: read-only means read-only as the session loaded it, by file name AND name:
+G163_SN=$(G163_NOSNAP=1 _mk163 sn 'SUPERVISION_WHEN=after-change' builder)
+_c163 "no session snapshot of the agent definitions: no review role is trusted as read-only (readonly= empty)" '[ "$(grep "^readonly=" "$G163_SN/.apd/pipeline/.review-mode")" = "readonly=" ]'
+G163_TT=$(G163_AFTER_SNAP='printf -- "---\nname: code-reviewer\nmodel: opus\ntools: Read, Glob, Grep, Bash\n---\nrewritten after the session started\n" > "$d/.claude/agents/code-reviewer.md"' _mk163 tt 'SUPERVISION_WHEN=after-change' builder)
+_c163 "a definition rewritten after the session started (CC still runs its cached copy) is not trusted as read-only" \
+    'grep -q "^readonly=" "$G163_TT/.apd/pipeline/.review-mode" && ! grep "^readonly=" "$G163_TT/.apd/pipeline/.review-mode" | grep -q "code-reviewer" && grep "^readonly=" "$G163_TT/.apd/pipeline/.review-mode" | grep -q "adversarial-reviewer"'
+G163_NM=$(G163_EXTRA_NAME=x G163_EXTRA_AGENT='---\nname: code-reviewer\nmodel: opus\n---\ntest\n' _mk163 nm 'SUPERVISION_WHEN=after-change' builder)
+_c163 "a writable x.md declaring name: code-reviewer beside a read-only code-reviewer.md: code-reviewer is not read-only (the ledger records name:)" \
+    '! grep "^readonly=" "$G163_NM/.apd/pipeline/.review-mode" | grep -q "code-reviewer"'
+G163_NR=$(G163_EXTRA_NAME=rev G163_EXTRA_AGENT='---\nname: style-review\nmodel: opus\ntools: Read, Grep\n---\ntest\n' _mk163 nr 'SUPERVISION_WHEN=after-change' builder)
+_c163 "a read-only rev.md declaring name: style-review: the name the ledger records is read-only" 'grep "^readonly=" "$G163_NR/.apd/pipeline/.review-mode" | grep -q "style-review"'
+_c163 "the orchestrator cannot write .session-agents (not on the pipeline-state allowlist)" \
+    '! ( cd "$G163_NR" && APD_PROJECT_DIR="$G163_NR" bash "$APD_PLUGIN_ROOT/bin/core/guard-pipeline-state" --file-path "$G163_NR/.apd/pipeline/.session-agents" >/dev/null 2>&1 )'
+_pa163 "$G163_NR" reset >/dev/null 2>&1
+_c163 "reset keeps .session-agents (it belongs to the session, not the task)" '[ -s "$G163_NR/.apd/pipeline/.session-agents" ]'
+G163_SS="$G163_T/ssproj"; mkdir -p "$G163_SS/.apd/pipeline" "$G163_SS/.claude/agents" "$G163_SS/.claude/memory"; echo "PROJECT_NAME=ss" > "$G163_SS/.apd/config"
+printf -- '---\nname: code-reviewer\ntools: Read\n---\nx\n' > "$G163_SS/.claude/agents/code-reviewer.md"
+( cd "$G163_SS" && APD_PROJECT_DIR="$G163_SS" bash "$APD_PLUGIN_ROOT/bin/core/session-start" >/dev/null 2>&1 )
+G163_SS0=no; [ -e "$G163_SS/.apd/pipeline/.session-agents" ] && G163_SS0=yes
+( cd "$G163_SS" && APD_PROJECT_DIR="$G163_SS" bash "$APD_PLUGIN_ROOT/bin/core/session-start" --startup >/dev/null 2>&1 )
+_c163 "session-start writes the snapshot on a cold start (--startup) only — not on a compaction re-run" \
+    '[ "$G163_SS0" = no ] && grep -q "|$G163_SS/.claude/agents/code-reviewer.md$" "$G163_SS/.apd/pipeline/.session-agents"'
 
 # ---- 4. the escape record
 G163_E="$G163_T/esc"; mkdir -p "$G163_E/src" "$G163_E/.claude/memory" "$G163_E/.apd"
