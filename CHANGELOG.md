@@ -1,5 +1,24 @@
 # Changelog
 
+## v8.1.1 — 2026-12-03
+
+Fix, from the automatic security review of v8.1.0: the list of review roles that `SUPERVISION_WHEN=after-change` trusts as read-only (`readonly=` in `.review-mode`) could name an agent that writes code. There were two ways:
+
+- **File name vs `name:`.** The list was keyed on the file name, but the agent ledger records the frontmatter `name:`. A writable `x.md` declaring `name: code-reviewer` beside a read-only `code-reviewer.md` made `code-reviewer` read-only. Both names now count. A name is read-only only if every definition that carries it, by file name or by `name:`, has no Write/Edit and no scope.
+- **The definition Claude Code runs is the one it loaded at the start of the session.** A writer whose `tools:` line was rewritten between the session start and the spec read as read-only, while Claude Code kept its cached, writable copy.
+  - `session-start --startup` now records a sha256 of every agent definition in `.apd/pipeline/.session-agents`. It is not written on a compaction re-run and not wiped by reset. The orchestrator cannot write it.
+  - The spec step trusts a definition as read-only only while its file is unchanged since then.
+  - With no snapshot, or a changed file, the definition is not trusted and the supervisor is owed.
+
+Effect: the supervision gate is warn-only, and the switch is opt-in. So at worst this turned a warning into an INFO line, and only if the orchestrator rewrote or created agent definitions. Projects without `SUPERVISION_WHEN=after-change` are not affected.
+
+Proof: test-codex-adapter §163 +7 rows, 6 red on v8.1.0 and the seventh a control. 6 mutations, all caught. Suite 3525 → 3532 under bash 5 and `/bin/bash` 3.2; test-system 36/0; ubuntu:24.04 non-root: the same failing rows as v8.1.0. Not audited; the change narrows a list and only ever moves toward "the supervisor is owed".
+
+**Stated limits.**
+
+- A second session started later in the same project overwrites the snapshot.
+- A reload through `/reload-plugins` or `/agents` is not observed. Both fail in the safe direction whenever a file changed.
+
 ## v8.1.0 — 2026-12-03
 
 Two opt-in switches that shorten a run, and a record of what a run let through. A read-only retrospective over 98 cycles of one production project (2026-11-01 … 12-03, 441 hours) put the review layers at 43% of the wall clock: code review 28%, adversarial 10%, supervisor 5%. Per accepted Critical or Important finding: adversarial about 42 minutes, code review about 52, supervisor about 12 hours (2 in 91 passes). What it could not measure is how much the pipeline lets through. Nothing recorded a defect found later in code an earlier run had delivered.
