@@ -683,7 +683,9 @@ func (j *judge) statement(words []string, marked, xargs bool) {
 		}
 		for _, a := range args {
 			l := lower(a)
-			if strings.HasPrefix(l, "core.hookspath") {
+			// reading the setting (`git config --get core.hooksPath`) is how a reviewer
+			// checks whether hooks run; v7.5.3 allowed it, v8.0.0 refused it (v8.1.3)
+			if strings.HasPrefix(l, "core.hookspath") && !read {
 				j.block(NoVerify)
 				return
 			}

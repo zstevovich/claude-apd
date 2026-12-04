@@ -218,6 +218,14 @@ func TestOtherWaysToTheSameAct(t *testing.T) {
 		{`git config alias.x 'commit -m y'`, ConfigOverride, false},
 		{`git config --get alias.x`, "", false},
 		{`git config core.hooksPath /dev/null`, NoVerify, false},
+		{`git config --get core.hooksPath`, "", false}, // a read (v8.1.3; refused in v8.0.0–v8.1.2)
+		{`git config --get-all core.hookspath`, "", false},
+		{`git config --get-regexp core.hooksPath`, "", false},
+		{`git config core.hooksPath`, NoVerify, false},                 // no read option: judged as a write, as for alias.
+		{`git config --get core.hooksPath /dev/null`, NoVerify, false}, // two operands: not a read
+		{`git config core.hooksPath --get`, NoVerify, false},           // the action comes before the first operand
+		{`git config --get --add core.hooksPath x`, NoVerify, false},
+		{`git config --file .git/config --get core.hooksPath`, NoVerify, false}, // the action is read up to the first word that is not an option (the file name): stated, as for alias.
 		{`git config user.name x`, "", false},
 		{`git commit-tree -m x HEAD^{tree}`, CommitNoPrefix, false},
 		{`git update-ref refs/heads/main abc123`, CommitNoPrefix, false},
@@ -232,6 +240,8 @@ func TestOtherWaysToTheSameAct(t *testing.T) {
 		{`git rebase main`, "", false},
 	})
 	check(t, "builder", []row{
+		{`git config --get core.hooksPath`, "", false}, // v8.1.3: a pipeline agent may read it
+		{`git config core.hooksPath /dev/null`, ConfigOverride, false},
 		{`git merge feature`, CommitNoPrefix, false},
 		{`git cherry-pick abc123`, CommitNoPrefix, false},
 		{`git revert HEAD`, CommitNoPrefix, false},

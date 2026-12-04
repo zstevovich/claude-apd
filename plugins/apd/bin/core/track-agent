@@ -153,6 +153,17 @@ case "$EVENT" in
 
     echo "${NOW_HUMAN}|start|${AGENT_TYPE}|${AGENT_ID}" >> "$AGENTS_LOG"
     printf "  %s☭%s %s%s%s%s\n" "$ac" "$R" "$ac" "$B" "$AGENT_TYPE" "$R" >&2
+    # v8.1.3 — SUPERVISION_WHEN=after-change: the tree the FIRST adversarial pass
+    # of the run starts on, signed, for the verifier to compare with the tree it
+    # sees (the supervisor is owed when they differ or the record is missing).
+    # After the start line, so a slow or killed measurement never costs the
+    # ledger its start; bounded under the hook's 3 s limit.
+    if [ "$AGENT_TYPE" = "adversarial-reviewer" ] && [ "${APD_RUNTIME:-}" != "codex" ] \
+       && grep -qx 'supervision=after-change' "$PIPELINE_DIR/.review-mode" 2>/dev/null \
+       && [ "$(grep -c '|start|adversarial-reviewer|' "$AGENTS_LOG" 2>/dev/null)" = 1 ]; then
+        source "$(dirname "$0")/../lib/verified-tree.sh"
+        _vt_adv_snapshot 2
+    fi
     # Pipeline step reminder — warn if orchestrator skipped pipeline-advance
     if [ -f "$PIPELINE_DIR/spec.done" ] && [ ! -f "$PIPELINE_DIR/builder.done" ]; then
         # Builder dispatched without pipeline-advance builder

@@ -612,8 +612,9 @@ ADV_OPT_OUT_MAX_FILES=5
 # the project config:
 #   REVIEW_ORDER=parallel          the adversarial pass may start as soon as the
 #                                  builder step is signed, beside the code review
-#   SUPERVISION_WHEN=after-change  the supervisor is owed only when an agent that
-#                                  can change code ran after the adversarial pass
+#   SUPERVISION_WHEN=after-change  the supervisor is owed only when the working
+#                                  tree changed after the adversarial pass started
+#                                  (v8.1.3: measured, see _changed_after_adversarial)
 # Anything else, a missing key, or the Codex runtime (no CC supervisor, its own
 # adversarial tool) → the defaults: sequential, always. A spec signed before
 # v8.1.0 has no file → the defaults. Opt-in per project: a project that never
@@ -642,35 +643,56 @@ _review_mode() {
     esac
 }
 
-# _changed_after_adversarial → 0 (true) when ANY agent other than the
-# adversarial pass itself (`adversarial-reviewer`, the name every adversarial
-# gate keys on) has a ledger event at or after the FIRST adversarial start of
-# the run, or is still running (a start or resume with no stop after it).
-# v8.1.2: no agent is trusted as "cannot change code". v8.1.0/v8.1.1 exempted
-# review roles judged read-only from their definitions; the definitions are
-# files the orchestrator can edit, and three rounds of review found a way
-# around each version of that trust (file name vs `name:`, a definition edited
-# after the session loaded it, a snapshot the orchestrator could refresh). A
-# code reviewer running beside the adversarial pass (REVIEW_ORDER=parallel)
-# therefore makes the supervisor owed: the two switches do not add up.
-# No adversarial start on record → true.
+# _changed_after_adversarial → 0 (true: the supervisor is owed) unless what the
+# run can commit is what the adversarial pass started on (v8.1.3), measured, not
+# inferred from who ran: v8.1.0–v8.1.2 read the ledger, and an agent whose stop
+# was never recorded (killed by a usage limit, a dropped SubagentStop — about one
+# cycle in ten on one project) read as still running, so the supervisor stayed
+# owed for good (efiskalizacija AVL-1, 2026-12-04); trusting roles as unable to
+# change code was removed in v8.1.2. The record is `adversarial-tree.done`,
+# written and signed by track-agent at the FIRST adversarial-reviewer start of
+# the run: `<HEAD>.<tree>.<index>.<digest>` (_vt_adv_fingerprint in
+# lib/verified-tree.sh — the working tree the commit gate measures, agent memory
+# left out; the index as staged; a digest of the stash, the ignore sources
+# outside the tree and nested repositories). Owed — and
+# _CAA_WHY says why — with no record (no adversarial start, not a git work tree,
+# not measured in time), a record whose signature fails, a state that cannot be
+# measured or differs, or (audit A2) an agent other than the adversarial
+# reviewer started or resumed at or after the first adversarial start with no
+# later stop: it may still write after this step. An agent started before the
+# adversarial pass and never stopped (the AVL-1 builder) does not count — what
+# it wrote before the pass is in the record, what it wrote after is a change.
 _changed_after_adversarial() {
-    local log="$PIPELINE_DIR/.agents"
-    [ -f "$log" ] || return 0
-    awk -F'|' '
-        { ts[NR] = $1; ev[NR] = $2; ty[NR] = $3; id[NR] = $4
-          if (first == "" && $2 == "start" && $3 == "adversarial-reviewer") first = $1 }
-        END {
-            if (first == "") exit 0
-            for (i = 1; i <= NR; i++) {
-                if (ev[i] != "start" && ev[i] != "stop" && ev[i] != "resume") continue
-                if (ty[i] == "adversarial-reviewer") continue
-                if (ts[i] >= first) exit 0
-                last[id[i]] = ev[i]
-            }
-            for (k in last) if (last[k] != "stop") exit 0
-            exit 1
-        }' "$log" 2>/dev/null
+    local rec now
+    _CAA_WHY=""
+    if [ ! -f "$PIPELINE_DIR/adversarial-tree.done" ]; then
+        _CAA_WHY="no record of what the adversarial pass started on (not a git work tree, or it could not be measured in time)"; return 0
+    fi
+    if ! _vt_step_ok adversarial-tree; then
+        _CAA_WHY="the record of what the adversarial pass started on fails its signature"; return 0
+    fi
+    rec=$(_vt_adv_recorded)
+    now=$(_vt_adv_fingerprint)
+    if [ -z "$rec" ] || [ -z "$now" ]; then
+        _CAA_WHY="the working tree could not be measured"; return 0
+    fi
+    if [ "$rec" != "$now" ]; then
+        if [ "${rec%.*.*}" != "${now%.*.*}" ]; then
+            _CAA_WHY="the working tree changed after the adversarial pass started"
+        elif [ "${rec%.*}" != "${now%.*}" ]; then
+            _CAA_WHY="the staged content (git index) changed after the adversarial pass started"
+        else
+            _CAA_WHY="the stash, the ignore files outside the tree, or a nested repository changed after the adversarial pass started"
+        fi
+        return 0
+    fi
+    if awk -F'|' '
+        !first && $2 == "start" && $3 == "adversarial-reviewer" { first = $1 }
+        first && $3 != "adversarial-reviewer" && $1 >= first && ($2 == "start" || $2 == "resume" || $2 == "stop") { last[$4] = $2 }
+        END { for (k in last) if (last[k] != "stop") exit 0; exit 1 }' "$PIPELINE_DIR/.agents" 2>/dev/null; then
+        _CAA_WHY="an agent dispatched after the adversarial pass started has no stop on record (it may still be writing)"; return 0
+    fi
+    return 1
 }
 
 _adversarial_opt_out_ok() {
@@ -1858,6 +1880,7 @@ function _check() {
         SUPERVISION_GATE_DEFAULT="warn"
         SUP_PROFILE=$(grep '^MODEL_PROFILE=' "$APD_CONFIG_FILE" 2>/dev/null | head -1 | cut -d= -f2-)
         SUP_ROW=""
+        _CAA_WHY=""   # only _changed_after_adversarial sets it — never the environment (v8.1.3 audit B2)
         if [ -n "$SUP_PROFILE" ]; then
             SUP_CONF="$PROJECT_DIR/.apd/model-profiles.conf"
             [ -f "$SUP_CONF" ] || SUP_CONF="$APD_PLUGIN_ROOT/templates/model-profiles.conf"
@@ -1877,16 +1900,24 @@ function _check() {
         elif [ -n "$SUP_ROW" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ] && [ "$(_review_mode supervision)" = "after-change" ] \
              && [ ! -f "$PIPELINE_DIR/.supervision-summary" ] && ! grep -q "|start|supervisor|" "$PIPELINE_DIR/.agents" 2>/dev/null \
              && ! _changed_after_adversarial; then
-            # v8.1.0 SUPERVISION_WHEN=after-change (frozen at the spec): nothing that
-            # can change code ran after the adversarial pass, so the diff it would
-            # judge is the one the code review and the adversarial pass already did.
+            # v8.1.0 SUPERVISION_WHEN=after-change (frozen at the spec): the working
+            # tree is the one the adversarial pass started on (v8.1.3: measured), so
+            # the diff it would judge is the one the code review and the adversarial
+            # pass already did.
             # Measured on one project before this switch existed: every supervisor
             # finding accepted in 91 passes came from a run with a change after the
             # adversarial pass. A supervisor that ran anyway is judged as before.
             if [ "${APD_AUDIT_SYNTHETIC:-}" = "1" ]; then _sgt=SYNTHETIC; else _sgt=INFO; fi
-            [ -d "$MEMORY_DIR" ] && echo "$(date +"%Y-%m-%d %H:%M:%S")|${_sgt}|orchestrator|supervision-not-required|no code change after the adversarial pass (SUPERVISION_WHEN=after-change) profile=$SUP_PROFILE" >> "$MEMORY_DIR/guard-audit.log"
-            ok "Supervision: not owed — no code change after the adversarial pass (SUPERVISION_WHEN=after-change)"
+            [ -d "$MEMORY_DIR" ] && echo "$(date +"%Y-%m-%d %H:%M:%S")|${_sgt}|orchestrator|supervision-not-required|the working tree is the one the adversarial pass started on (SUPERVISION_WHEN=after-change) profile=$SUP_PROFILE" >> "$MEMORY_DIR/guard-audit.log"
+            ok "Supervision: not owed — the working tree is the one the adversarial pass started on (SUPERVISION_WHEN=after-change)"
         elif [ -n "$SUP_ROW" ] && [ -f "$PIPELINE_DIR/.adversarial-summary" ]; then
+            # v8.1.3: under after-change, say why the supervisor is owed — the
+            # orchestrator of the first real run had to read the code to find out.
+            if [ -n "${_CAA_WHY:-}" ]; then
+                if [ "${APD_AUDIT_SYNTHETIC:-}" = "1" ]; then _sgt=SYNTHETIC; else _sgt=INFO; fi
+                [ -d "$MEMORY_DIR" ] && echo "$(date +"%Y-%m-%d %H:%M:%S")|${_sgt}|orchestrator|supervision-owed|${_CAA_WHY} (SUPERVISION_WHEN=after-change) profile=$SUP_PROFILE" >> "$MEMORY_DIR/guard-audit.log"
+                echo "  ${MARK_WARN:-!} Supervision owed under SUPERVISION_WHEN=after-change: ${_CAA_WHY}." >&2
+            fi
             SUP_MODE="$SUPERVISION_GATE_DEFAULT"
             if [ "${APD_SUPERVISION_GATE:-}" = "strict" ]; then
                 SUP_MODE="strict"   # escalation is always allowed
@@ -2758,7 +2789,10 @@ EOF
             exit 1
         fi
         if [ -n "$ESC_LINE" ]; then
-            ESC_SHA=$(git -C "$PROJECT_DIR" blame -L "$ESC_LINE,$ESC_LINE" --porcelain -- "$ESC_FILE" 2>/dev/null | head -1 | cut -d' ' -f1)
+            # v8.1.3: -w -M — a re-indent (the line wrapped into a try) or a move
+            # within the file is not the line's origin (efiskalizacija's first
+            # escape record named the commit that only re-indented it)
+            ESC_SHA=$(git -C "$PROJECT_DIR" blame -w -M -L "$ESC_LINE,$ESC_LINE" --porcelain -- "$ESC_FILE" 2>/dev/null | head -1 | cut -d' ' -f1)
         else
             ESC_SHA=$(git -C "$PROJECT_DIR" log -1 --format=%H -- "$ESC_FILE" 2>/dev/null)
         fi

@@ -115,7 +115,10 @@ _pc_field() {
 }
 
 # _pc_warn_text → one paragraph naming each reported name (at most three) with
-# the command that lists them and the command that would end them.
+# the command that lists them and the command that would end them — and, v8.1.3,
+# the same with -KILL: some leftovers ignore SIGTERM (60 SetStoreUpdateService
+# instances on 2026-12-04 outlived the plain pkill). `-x` matches the full
+# process name on macOS too (measured on names of 20–29 characters).
 _pc_warn_text() {
     _pc_run
     [ "$_PC_STATE" = ok ] && [ -n "$_PC_LINES" ] || return 0
@@ -129,7 +132,7 @@ _pc_warn_text() {
         case "$nm" in
             *"'"*) ;;
             *) rx="[${nm:0:1}]${nm:1}"
-               txt="$txt List them: ps -axo pid,ppid,lstart,command | grep -w '${rx}' - end them, if the user agrees: pkill -U ${uid} -P ${par} -x '${nm}'." ;;
+               txt="$txt List them: ps -axo pid,ppid,lstart,command | grep -w '${rx}' - end them, if the user agrees: pkill -U ${uid} -P ${par} -x '${nm}'; those that ignore that signal: pkill -KILL -U ${uid} -P ${par} -x '${nm}'." ;;
         esac
     done <<EOF
 $_PC_LINES

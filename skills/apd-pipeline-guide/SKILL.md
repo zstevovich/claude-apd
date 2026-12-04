@@ -283,14 +283,19 @@ above.
   fixed while it was still reading, or an adversarial finding) is judged by the
   supervisor on the final diff. The verifier refuses an adversarial pass that
   started before the builder step was last signed (`adversarial-before-builder`).
-- `SUPERVISION_WHEN=after-change` — the supervisor is owed only when ANY
-  agent other than the adversarial reviewer ran from the moment the adversarial
-  pass started (or is still running) — no agent is assumed unable to change
-  code. With no such run the verifier records `supervision-not-required` and
-  goes on; do not dispatch one. Otherwise dispatch it as always — and a
-  supervisor that ran is judged as always. With `REVIEW_ORDER=parallel` the code
-  reviewer runs beside the adversarial pass, so the supervisor is always owed:
-  the two switches do not add up — a project picks the one that saves more.
+- `SUPERVISION_WHEN=after-change` — the supervisor is owed only when what the
+  run can commit changed after the adversarial pass STARTED: the start records
+  it, the verifier compares. Who ran does not matter; what changed does — a fix
+  by any agent, an edit by hand, a new, deleted or unstaged file, a staged
+  change, a commit, a stash, a change inside a nested repository. An agent you
+  dispatched after the adversarial start and that has not stopped also makes it
+  owed (it may still write). With nothing changed the verifier records
+  `supervision-not-required` and goes on; do not dispatch one. Otherwise it says
+  why ("Supervision owed under SUPERVISION_WHEN=after-change: …") — dispatch it
+  as always, and a supervisor that ran is judged as always. Outside a git work
+  tree there is nothing to compare, so the supervisor is always owed. Works with
+  `REVIEW_ORDER=parallel` too: a code review beside the adversarial pass that
+  changes nothing leaves the state as it was.
   Measured before the switch existed (one project, 91 supervisor passes): every
   accepted supervisor finding came from a run with a change after the
   adversarial pass.

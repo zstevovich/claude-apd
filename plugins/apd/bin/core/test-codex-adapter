@@ -21024,6 +21024,8 @@ _c162 "ps that hangs → orphans=timeout within the 3 s budget (a machine in thi
 G162_W=$(_lib162 bash 50 _pc_warn_text)
 _c162 "warning: names each count and name, the listing command, and a pkill with this uid and the actual parents (1 for tail, 400 for node)" \
     'printf "%s" "$G162_W" | grep -qF "60 tail processes. List them: ps -axo pid,ppid,lstart,command | grep -w '"'"'[t]ail'"'"'" && printf "%s" "$G162_W" | grep -qF "pkill -U $G162_UID -P 1 -x '"'"'tail'"'"'" && printf "%s" "$G162_W" | grep -qF "pkill -U $G162_UID -P 400 -x '"'"'node'"'"'"'
+_c162 "warning: after each pkill, the same with -KILL for those that ignore SIGTERM (v8.1.3)" \
+    'printf "%s" "$G162_W" | grep -qF "those that ignore that signal: pkill -KILL -U $G162_UID -P 1 -x '"'"'tail'"'"'" && printf "%s" "$G162_W" | grep -qF "pkill -KILL -U $G162_UID -P 400 -x '"'"'node'"'"'"'
 _c162 "… says APD ends nothing, and is empty below the threshold" \
     'printf "%s" "$G162_W" | grep -q "APD ends nothing - tell the user" && [ -z "$(_lib162 bash 61 _pc_warn_text)" ]'
 G162_J=$(_lib162 bash 50 _pc_hook_json)
@@ -21114,6 +21116,15 @@ _mk163() {
     [ -n "${G163_EXTRA_AGENT:-}" ] && printf '%b' "$G163_EXTRA_AGENT" > "$d/.claude/agents/${G163_EXTRA_NAME}.md"
     [ -n "${G163_DUP:-}" ] && mkdir -p "$d/.apd/agents" && printf -- '---\nname: code-reviewer\nmodel: opus\n---\ntest\n' > "$d/.apd/agents/code-reviewer.md"
     [ -n "${G163_NOADV:-}" ] && rm -f "$d/.claude/agents/adversarial-reviewer.md"
+    if [ -n "${G163_GIT:-}" ]; then   # v8.1.3: a git work tree — src/a.php changed by the task, src/b.php untouched
+        mkdir -p "$d/src"; printf 'a1\n' > "$d/src/a.php"; printf 'b1\n' > "$d/src/b.php"
+        ( cd "$d" && git init -q && git add src tests && git -c user.name=g163 -c user.email=g163@x -c commit.gpgsign=false commit -q -m base ) >/dev/null 2>&1
+        printf 'a2\n' >> "$d/src/a.php"
+        if [ -n "${G163_NESTED:-}" ]; then   # an ignored directory holding a repository of its own (efiskalizacija's plugins/)
+            printf 'plugins/\n' > "$d/.gitignore"; mkdir -p "$d/plugins/w"; printf 'w1\n' > "$d/plugins/w/w.php"
+            ( cd "$d/plugins/w" && git init -q && git add -A && git -c user.name=g163 -c user.email=g163@x -c commit.gpgsign=false commit -q -m w ) >/dev/null 2>&1
+        fi
+    fi
     _guide_marker "$d" "g163-task"
     ( cd "$d" && env APD_PROJECT_DIR="$d" ${G163_RT:+APD_RUNTIME=$G163_RT} bash "$G163_PA" spec "g163-task" ) > "$d.spec.out" 2>&1
     [ -n "${G163_STALE:-}" ] && { G163_S0=$(head -1 "$d/.apd/pipeline/spec.done" | cut -d'|' -f1); printf '%s|start|adversarial-reviewer|aabbccddeeff3009\n%s|stop|adversarial-reviewer|aabbccddeeff3009\n' "$(_h163 "$G163_S0")" "$(_h163 $((G163_S0 + 4)))" >> "$d/.apd/pipeline/.agents"; echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"; sleep 6; }
@@ -21211,55 +21222,207 @@ _c163 "rollback of the builder step with no adversarial state: no wiped=1 (as be
     'grep -q "|rollback|rt=cc step=builder" "$G163_D/.claude/memory/pipeline-events.log" && ! grep -q "step=builder wiped=1" "$G163_D/.claude/memory/pipeline-events.log"'
 
 # ---- 3. supervision owed only after a change
-# _sv163 <name> <config> <ledger lines after the adversarial stop> — run the verifier, print its exit code
+# v8.1.3: the TREE decides — G163_GIT projects (src/a.php changed by the task,
+# src/b.php untouched). The record of the tree is taken as track-agent takes it
+# at the adversarial start (_snap163; track-agent itself: s1t and section 3a),
+# and the ledger keeps one timeline (builder 1–11, code review 13–23, adversarial
+# 30–40) so a row that is green on v8.1.2 is green for the reason it names.
+_snap163() { ( cd "$1" && PROJECT_DIR="$1" PIPELINE_DIR="$1/.apd/pipeline" APD_PLUGIN_ROOT="$APD_PLUGIN_ROOT" bash -c 'source "$APD_PLUGIN_ROOT/bin/lib/verified-tree.sh"; _vt_adv_snapshot 30' ) >/dev/null 2>&1; }
+# _sv163 <name> <config> <ledger lines after the adversarial stop> [shell run in the project after the start]
 _sv163() {
-    local d; d=$(_mk163 "$1" "$2" reviewer)
+    local d; d=$(G163_GIT=1 _mk163 "$1" "$2" reviewer)
+    [ -n "${G163_PRE:-}" ] && ( cd "$d" && eval "$G163_PRE" ) >/dev/null 2>&1   # before the record
+    _snap163 "$d"
     printf '%s|start|adversarial-reviewer|aabbccddeeff3003\n%s|stop|adversarial-reviewer|aabbccddeeff3003\n' "$(_v67_ts 30)" "$(_v67_ts 40)" >> "$d/.apd/pipeline/.agents"
     [ -n "$3" ] && printf '%b' "$3" >> "$d/.apd/pipeline/.agents"
+    [ -n "${4:-}" ] && ( cd "$d" && eval "$4" ) >/dev/null 2>&1
     echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"
-    _pa163 "$d" verifier > "$d.verifier.out" 2>&1; echo $? > "$d.vrc"
+    ( cd "$d" && eval "env ${G163_VENV:-} APD_PROJECT_DIR=\"\$d\" bash \"\$G163_PA\" verifier" ) > "$d.verifier.out" 2>&1; echo $? > "$d.vrc"
 }
 _aud163() { cat "$G163_T/$1/.claude/memory/guard-audit.log" 2>/dev/null; }
+_owed163() { _aud163 "$1" | grep -q "supervision-warn" && ! _aud163 "$1" | grep -q "supervision-not-required"; }
+_free163() { _aud163 "$1" | grep -q "|supervision-not-required|" && ! _aud163 "$1" | grep -q "supervision-warn"; }
+G163_FIX='printf "// fix\n" >> src/b.php'
 _sv163 s1 'SUPERVISION_WHEN=after-change' ''
-_c163 "after-change, nothing after the adversarial pass, no supervisor: the verifier signs, INFO supervision-not-required, no supervision-warn" \
+_c163 "after-change, the tree is the one the adversarial pass started on, no supervisor: the verifier signs, INFO supervision-not-required, no supervision-warn" \
     '[ "$(cat "$G163_T/s1.vrc")" = 0 ] && _aud163 s1 | grep -q "|INFO|orchestrator|supervision-not-required|" && ! _aud163 s1 | grep -q "supervision-warn" && grep -q "Supervision: not owed" "$G163_T/s1.verifier.out"'
-_sv163 s2 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|backend-builder|aabbccddeeff1010\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1010\n"
-_c163 "after-change, a builder ran after the adversarial pass: supervision is owed — supervision-warn, no not-required" \
-    '_aud163 s2 | grep -q "supervision-warn" && ! _aud163 s2 | grep -q "supervision-not-required"'
-_sv163 s3 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|Explore|aabbccddeeff1011\n$(_v67_ts 55)|stop|Explore|aabbccddeeff1011\n"
-_c163 "after-change, Explore after the adversarial pass: owed (a built-in agent the guards let edit code)" '_aud163 s3 | grep -q "supervision-warn" && ! _aud163 s3 | grep -q "supervision-not-required"'
+# s1t: the start through track-agent itself (its start line carries the real time, before the code review's
+# future-dated lines — irrelevant to the tree, which is what v8.1.3 compares)
+G163_S1T=$(G163_GIT=1 _mk163 s1t 'SUPERVISION_WHEN=after-change' reviewer); _ta163 "$G163_S1T" aabbccddeeff3003 >/dev/null
+printf '%s|stop|adversarial-reviewer|aabbccddeeff3003\n' "$(_v67_ts 40)" >> "$G163_S1T/.apd/pipeline/.agents"; echo "ADVERSARIAL:0:0:0" > "$G163_S1T/.apd/pipeline/.adversarial-summary"
+_pa163 "$G163_S1T" verifier > "$G163_S1T.verifier.out" 2>&1; echo $? > "$G163_S1T.vrc"
+_c163 "after-change end to end: the start through track-agent, nothing changed, no supervisor → not owed, the verifier signs" '[ "$(cat "$G163_T/s1t.vrc")" = 0 ] && _free163 s1t'
+G163_S1U=$(G163_GIT=1 _mk163 s1u 'SUPERVISION_WHEN=after-change' reviewer); _ta163 "$G163_S1U" aabbccddeeff3003 >/dev/null
+printf '%s|stop|adversarial-reviewer|aabbccddeeff3003\n' "$(_v67_ts 40)" >> "$G163_S1U/.apd/pipeline/.agents"; echo "ADVERSARIAL:0:0:0" > "$G163_S1U/.apd/pipeline/.adversarial-summary"
+printf '// fix\n' >> "$G163_S1U/src/b.php"; _pa163 "$G163_S1U" verifier > "$G163_S1U.verifier.out" 2>&1
+_c163 "after-change end to end: the start through track-agent, a file changed after it → owed" '_owed163 s1u'
+_sv163 s2 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|backend-builder|aabbccddeeff1010\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1010\n" "$G163_FIX"
+_c163 "after-change, a builder changed a file after the adversarial pass: owed — supervision-warn, no not-required" '_owed163 s2'
+_c163 "… and the verifier says why (stderr and an INFO supervision-owed line)" \
+    'grep -q "Supervision owed under SUPERVISION_WHEN=after-change: the working tree changed after the adversarial pass started" "$G163_T/s2.verifier.out" && _aud163 s2 | grep -q "|INFO|orchestrator|supervision-owed|the working tree changed after the adversarial pass started"'
+_sv163 s2n 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|backend-builder|aabbccddeeff1010\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1010\n"
+_c163 "after-change, a builder ran after the adversarial pass and changed nothing: not owed — the tree decides, not who ran (v8.1.3)" '_free163 s2n'
+_sv163 s3 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|Explore|aabbccddeeff1011\n$(_v67_ts 55)|stop|Explore|aabbccddeeff1011\n" "$G163_FIX"
+_c163 "after-change, Explore changed a file after the adversarial pass: owed" '_owed163 s3'
 _sv163 s4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|code-reviewer|aabbccddeeff2010\n$(_v67_ts 55)|stop|code-reviewer|aabbccddeeff2010\n"
-_c163 "after-change, a read-only code reviewer after the adversarial start: owed — no agent is trusted as unable to change code (v8.1.2)" '_aud163 s4 | grep -q "supervision-warn" && ! _aud163 s4 | grep -q "supervision-not-required"'
+_c163 "after-change, a code reviewer after the adversarial start that changed nothing: not owed — no role is judged, the tree is (v8.1.3)" '_free163 s4'
 _sv163 s6 'SUPERVISION_WHEN=after-change' "$(_v67_ts 45)|start|adversarial-reviewer|aabbccddeeff3006\n$(_v67_ts 55)|stop|adversarial-reviewer|aabbccddeeff3006\n"
-_c163 "after-change, only the adversarial reviewer itself again (a second pass, no other agent): not owed" '_aud163 s6 | grep -q "supervision-not-required" && ! _aud163 s6 | grep -q "supervision-warn"'
+_c163 "after-change, only the adversarial reviewer itself again (a second pass, nothing changed): not owed" '_free163 s6'
 _sv163 s7 'REVIEW_ORDER=parallel\nSUPERVISION_WHEN=after-change' "$(_v67_ts 41)|start|code-reviewer|aabbccddeeff2011\n$(_v67_ts 50)|stop|code-reviewer|aabbccddeeff2011\n"
-_c163 "parallel + after-change: a code reviewer beside the adversarial pass makes the supervisor owed — the two switches do not add up" '_aud163 s7 | grep -q "supervision-warn" && ! _aud163 s7 | grep -q "supervision-not-required"'
-# _sv163b <name> <config> <ledger after the code review> — adversarial lines are part of the given ledger
+_c163 "parallel + after-change: a code reviewer beside the adversarial pass that changed nothing: not owed — the two switches add up (v8.1.3)" '_free163 s7'
+_sv163 s7f 'REVIEW_ORDER=parallel\nSUPERVISION_WHEN=after-change' "$(_v67_ts 41)|start|code-reviewer|aabbccddeeff2011\n$(_v67_ts 50)|stop|code-reviewer|aabbccddeeff2011\n$(_v67_ts 52)|start|backend-builder|aabbccddeeff1015\n$(_v67_ts 58)|stop|backend-builder|aabbccddeeff1015\n" "$G163_FIX"
+_c163 "parallel + after-change: a code-review finding fixed while the adversarial pass ran: owed" '_owed163 s7f'
+_sv163 s8 'SUPERVISION_WHEN=after-change' '' "$G163_FIX"
+_c163 "after-change, a file edited with no agent on the ledger (by hand): owed — the ledger never saw it, the tree does (v8.1.3)" '_owed163 s8'
+_sv163 s9 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/new.php'
+_c163 "after-change, a new untracked file after the adversarial start: owed" '_owed163 s9'
+_sv163 s10 'SUPERVISION_WHEN=after-change' '' 'rm -f src/b.php'
+_c163 "after-change, a file deleted after the adversarial start: owed" '_owed163 s10'
+_sv163 s11 'SUPERVISION_WHEN=after-change' '' 'git add -A && git -c user.name=g163 -c user.email=g163@x -c commit.gpgsign=false commit -q -m mid'
+_c163 "after-change, a commit made after the adversarial start (the same files, HEAD moved): owed" '_owed163 s11'
+_sv163 s12 'SUPERVISION_WHEN=after-change' '' 'cp src/b.php "$G163_T/s12.keep" && printf "// tmp\n" >> src/b.php && cp "$G163_T/s12.keep" src/b.php'
+_c163 "after-change, an edit undone before the verifier (the same bytes): not owed" '_free163 s12'
+_sv163 s13 'SUPERVISION_WHEN=after-change' '' 'mkdir -p .claude/bin && printf "x\n" > .claude/bin/x'
+_c163 "after-change, a change only under a path the framework writes (.claude/bin): not owed (the tree the commit gate signs leaves it out)" '_free163 s13'
+_sv163 s13m 'SUPERVISION_WHEN=after-change' '' 'mkdir -p .claude/agent-memory/adversarial-reviewer .claude/agent-memory-local/code-reviewer && printf "x\n" > .claude/agent-memory/adversarial-reviewer/MEMORY.md && printf "y\n" > .claude/agent-memory-local/code-reviewer/MEMORY.md'
+_c163 "after-change, a reviewer's own agent memory written after the adversarial start (git does not ignore it here): not owed" '_free163 s13m'
+_sv163 s14 'SUPERVISION_WHEN=after-change' '' 'rm -f .apd/pipeline/adversarial-tree.done'
+_c163 "after-change, no record of the tree the adversarial pass started on: owed, and the verifier says so" \
+    '_owed163 s14 && grep -q "Supervision owed under SUPERVISION_WHEN=after-change: no record of what the adversarial pass started on" "$G163_T/s14.verifier.out"'
+_sv163 s16 'SUPERVISION_WHEN=after-change' '' 'mv .git .git-off'
+_c163 "after-change, the tree cannot be measured at the verifier (no longer a git work tree): owed, and the verifier says so" \
+    '_owed163 s16 && grep -q "Supervision owed under SUPERVISION_WHEN=after-change: the working tree could not be measured" "$G163_T/s16.verifier.out"'
+# v8.1.3 audit pass 1 — what the record covers beyond the working tree
+_sv163 s17 'SUPERVISION_WHEN=after-change' '' 'cp src/b.php "$G163_T/s17.keep" && printf "EVIL\n" >> src/b.php && git add src/b.php && cp "$G163_T/s17.keep" src/b.php'
+_c163 "after-change, a change staged and the file put back on disk (git commit would take it): owed, and the verifier names the index (audit A1)" \
+    '_owed163 s17 && grep -q "the staged content (git index) changed" "$G163_T/s17.verifier.out"'
+_sv163 s18 'SUPERVISION_WHEN=after-change' '' 'git rm -q --cached src/b.php'
+_c163 "after-change, a file unstaged with git rm --cached (the commit would delete it): owed (audit A1)" '_owed163 s18'
+_sv163 s20 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/new.php && printf "src/new.php\n" >> .git/info/exclude'
+_c163 "after-change, a new file hidden by a line in .git/info/exclude: owed (audit A5)" \
+    '_owed163 s20 && grep -q "the stash, the ignore files outside the tree, or a nested repository changed" "$G163_T/s20.verifier.out"'
+printf 'src/new.php\n' > "$G163_T/s21.ignore"
+G163_VENV="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=$G163_T/s21.ignore" _sv163 s21 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/new.php'
+_c163 "after-change, a new file hidden by a GIT_CONFIG_* prefix on the verifier command: owed (git's environment is dropped before measuring, audit A5)" '_owed163 s21'
+mkdir -p "$G163_T/s22home/.config/git"; printf 'src/new.php\n' > "$G163_T/s22home/.config/git/ignore"
+G163_VENV="HOME=$G163_T/s22home XDG_CONFIG_HOME=$G163_T/s22home/.config" _sv163 s22 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/new.php'
+_c163 "after-change, a new file hidden by a HOME / XDG_CONFIG_HOME prefix with a global ignore file: owed (audit A5)" '_owed163 s22'
+_sv163 s23 'SUPERVISION_WHEN=after-change' '' 'printf "// fix\n" >> src/b.php && git -c user.name=g163 -c user.email=g163@x stash push -q -- src/b.php'
+_c163 "after-change, a change stashed away before the verifier (popped after it): owed (audit A5)" '_owed163 s23'
+G163_PRE='cp .git/index "$G163_T/s25.index"' G163_VENV="GIT_INDEX_FILE=$G163_T/s25.index" _sv163 s25 'SUPERVISION_WHEN=after-change' '' 'cp src/b.php "$G163_T/s25.keep" && printf "EVIL\n" >> src/b.php && git add src/b.php && cp "$G163_T/s25.keep" src/b.php'
+_c163 "after-change, a staged change hidden by a GIT_INDEX_FILE prefix naming a copy of the old index: owed (git's environment is dropped, audit A5)" '_owed163 s25'
+G163_PRE='printf "/*\n!/src/new.php\n" > .git/info/sparse-checkout' _sv163 s26 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/new.php && git config core.sparseCheckout true'
+_c163 "after-change, a new file hidden by turning sparse checkout on (its list already there): owed — git add -A fails on it, nothing measured (audit A5)" \
+    '_owed163 s26 && grep -q "the working tree could not be measured" "$G163_T/s26.verifier.out"'
+G163_NESTED=1 G163_PRE='mkdir -p plugins/b && printf "gitdir: /nonexistent-g163\n" > plugins/b/.git' _sv163 s27 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "after-change, a nested repository that cannot be measured: no record, owed (it could hide any change)" \
+    '[ ! -e "$G163_T/s27/.apd/pipeline/adversarial-tree.done" ] && _owed163 s27'
+G163_NESTED=1 _sv163 s19 'SUPERVISION_WHEN=after-change' '' 'printf "w2\n" >> plugins/w/w.php'
+_c163 "after-change, a change inside a nested repository under an ignored directory: owed (audit A4)" '_owed163 s19'
+G163_NESTED=1 _sv163 s19s 'SUPERVISION_WHEN=after-change' '' 'cp plugins/w/w.php "$G163_T/s19s.keep" && printf "EVIL\n" >> plugins/w/w.php && git -C plugins/w add w.php && cp "$G163_T/s19s.keep" plugins/w/w.php'
+_c163 "after-change, a change staged inside the nested repository, the file put back: owed (audit A4)" '_owed163 s19s'
+G163_NESTED=1 _sv163 s19c 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "after-change, the nested repository unchanged: not owed" '_free163 s19c'
+G163_VENV="_CAA_WHY=injected" _sv163 s24 '' ''
+_c163 "default (always): a _CAA_WHY from the environment prints nothing and writes no supervision-owed line (audit B2)" \
+    '_owed163 s24 && ! _aud163 s24 | grep -q "supervision-owed" && ! grep -q "injected" "$G163_T/s24.verifier.out"'
+_sv163 s15 'SUPERVISION_WHEN=after-change' '' 'G163_FP=$(head -1 .apd/pipeline/adversarial-tree.done | cut -d"|" -f1-3); rm -f .apd/pipeline/adversarial-tree.done; printf "%s\n" "$G163_FP" > .apd/pipeline/adversarial-tree.done'
+_c163 "after-change, a record written by hand (the right tree, no signature): owed — it fails its signature" \
+    '_owed163 s15 && grep -q "fails its signature" "$G163_T/s15.verifier.out"'
+# _sv163b <name> <config> <ledger after the code review> [shell run after it] — the record of the tree
+# is taken first (as track-agent does at the adversarial start), then the ledger and the change
 _sv163b() {
-    local d; d=$(_mk163 "$1" "$2" reviewer)
+    local d; d=$(G163_GIT=1 _mk163 "$1" "$2" reviewer)
+    _snap163 "$d"
     printf '%b' "$3" >> "$d/.apd/pipeline/.agents"
+    [ -n "${4:-}" ] && ( cd "$d" && eval "$4" ) >/dev/null 2>&1
     echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"
     _pa163 "$d" verifier > "$d.verifier.out" 2>&1; echo $? > "$d.vrc"
 }
-_sv163b b1 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1012\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1012\n$(_v67_ts 70)|stop|adversarial-reviewer|aabbccddeeff3003\n"
-_c163 "after-change, a fix made WHILE the adversarial pass was running (start 30, fix 45-55, stop 70): owed" '_aud163 b1 | grep -q "supervision-warn" && ! _aud163 b1 | grep -q "supervision-not-required"'
+_sv163b b1 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1012\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1012\n$(_v67_ts 70)|stop|adversarial-reviewer|aabbccddeeff3003\n" "$G163_FIX"
+_c163 "after-change, a fix made WHILE the adversarial pass was running (start 30, fix 45-55, stop 70): owed" '_owed163 b1'
 _sv163b b1r 'SUPERVISION_WHEN=after-change' "$(_v67_ts 26)|start|backend-builder|aabbccddeeff1013\n$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n"
-_c163 "after-change, a builder started before the adversarial pass and never stopped: owed" '_aud163 b1r | grep -q "supervision-warn" && ! _aud163 b1r | grep -q "supervision-not-required"'
-_sv163b b1s 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1014\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1014\n$(_v67_ts 60)|start|adversarial-reviewer|aabbccddeeff3004\n$(_v67_ts 66)|stop|adversarial-reviewer|aabbccddeeff3004\n"
-_c163 "after-change, a second adversarial pass after the fix does not clear it: owed" '_aud163 b1s | grep -q "supervision-warn" && ! _aud163 b1s | grep -q "supervision-not-required"'
+_c163 "after-change, a builder started before the adversarial pass with no recorded stop (killed by a usage limit), nothing changed: not owed (AVL-1, v8.1.3)" '_free163 b1r'
+_sv163b b1n 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1016\n"
+_c163 "after-change, a builder dispatched after the adversarial start and not stopped (it may still write), nothing changed yet: owed, and the verifier says why (audit A2)" \
+    '_owed163 b1n && grep -q "an agent dispatched after the adversarial pass started has no stop on record" "$G163_T/b1n.verifier.out"'
+_sv163b b1m 'SUPERVISION_WHEN=after-change' "$(_v67_ts 26)|start|backend-builder|aabbccddeeff1017\n$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|resume|backend-builder|aabbccddeeff1017\n"
+_c163 "after-change, a builder started before the pass and RESUMED after its start, no stop: owed (audit A2)" '_owed163 b1m'
+_sv163b b1c 'SUPERVISION_WHEN=after-change' "$(_v67_ts 26)|start|backend-builder|aabbccddeeff1013\n$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n" "$G163_FIX"
+_c163 "after-change, the same builder with no recorded stop changed a file after the adversarial start: owed" '_owed163 b1c'
+_sv163b b1s 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|backend-builder|aabbccddeeff1014\n$(_v67_ts 55)|stop|backend-builder|aabbccddeeff1014\n$(_v67_ts 60)|start|adversarial-reviewer|aabbccddeeff3004\n$(_v67_ts 66)|stop|adversarial-reviewer|aabbccddeeff3004\n" "$G163_FIX"
+_c163 "after-change, a second adversarial pass after the fix does not clear it: owed (the tree of the FIRST start)" '_owed163 b1s'
 _sv163b b3 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|supervisor|aabbccddeeff4001\n$(_v67_ts 55)|stop|supervisor|aabbccddeeff4001\n"
-_c163 "after-change, a supervisor ran but wrote no summary: judged as before (supervision-warn), not 'not required'" '_aud163 b3 | grep -q "supervision-warn" && ! _aud163 b3 | grep -q "supervision-not-required"'
-G163_EXTRA_NAME=ui-review-fixer G163_EXTRA_AGENT='---\nname: ui-review-fixer\nmodel: opus\ntools: Read, Write, Edit, Bash\n---\ntest\n' _sv163b b4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|ui-review-fixer|aabbccddeeff5001\n$(_v67_ts 55)|stop|ui-review-fixer|aabbccddeeff5001\n"
-_c163 "after-change, a review-named agent that can write (ui-review-fixer with Write/Edit) after the pass: owed" '_aud163 b4 | grep -q "supervision-warn" && ! _aud163 b4 | grep -q "supervision-not-required"'
+_c163 "after-change, a supervisor ran but wrote no summary: judged as before (supervision-warn), not 'not required'" '_owed163 b3'
+G163_EXTRA_NAME=ui-review-fixer G163_EXTRA_AGENT='---\nname: ui-review-fixer\nmodel: opus\ntools: Read, Write, Edit, Bash\n---\ntest\n' _sv163b b4 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|ui-review-fixer|aabbccddeeff5001\n$(_v67_ts 55)|stop|ui-review-fixer|aabbccddeeff5001\n" "$G163_FIX"
+_c163 "after-change, a review-named agent that can write (ui-review-fixer) changed a file after the pass: owed" '_owed163 b4'
 G163_EXTRA_NAME=qa-review G163_EXTRA_AGENT='---\nname: qa-review\nmodel: opus\ntools: Read, Grep, Bash\nscope: src/\n---\ntest\n' _sv163b b5 'SUPERVISION_WHEN=after-change' "$(_v67_ts 30)|start|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 40)|stop|adversarial-reviewer|aabbccddeeff3003\n$(_v67_ts 45)|start|qa-review|aabbccddeeff5002\n$(_v67_ts 55)|stop|qa-review|aabbccddeeff5002\n"
-_c163 "after-change, a review role with a declared scope after the pass: owed" \
-    '_aud163 b5 | grep -q "supervision-warn" && ! _aud163 b5 | grep -q "supervision-not-required"'
+_c163 "after-change, a review role with a declared scope after the pass that changed nothing: not owed" '_free163 b5'
 _sv163 s5 '' ''
-_c163 "default (always), nothing after the adversarial pass: supervision-warn as before, no not-required" \
-    '_aud163 s5 | grep -q "supervision-warn" && ! _aud163 s5 | grep -q "supervision-not-required"'
+_c163 "default (always), nothing after the adversarial pass: supervision-warn as before, no not-required, no supervision-owed line" \
+    '_owed163 s5 && ! _aud163 s5 | grep -q "supervision-owed"'
+# not a git work tree: no tree to compare
+_sv163ng() {
+    local d; d=$(_mk163 "$1" "$2" reviewer)
+    _ta163 "$d" aabbccddeeff3003 >/dev/null
+    printf '%s|stop|adversarial-reviewer|aabbccddeeff3003\n' "$(_v67_ts 40)" >> "$d/.apd/pipeline/.agents"
+    echo "ADVERSARIAL:0:0:0" > "$d/.apd/pipeline/.adversarial-summary"
+    _pa163 "$d" verifier > "$d.verifier.out" 2>&1; echo $? > "$d.vrc"
+}
+_sv163ng ng1 'SUPERVISION_WHEN=after-change'
+_c163 "after-change in a project that is not a git work tree: the start is recorded, no record of a tree, owed — and the verifier says why" \
+    'grep -q "|start|adversarial-reviewer|aabbccddeeff3003" "$G163_T/ng1/.apd/pipeline/.agents" && [ ! -e "$G163_T/ng1/.apd/pipeline/adversarial-tree.done" ] && _owed163 ng1 && grep -q "no record of what the adversarial pass started on" "$G163_T/ng1.verifier.out"'
 G163_L=$(_mk163 l 'SUPERVISION_WHEN=after-change' reviewer)
 _c163 "with no adversarial start on record the change test answers 'changed' (the check is owed)" \
     'sed -n "/^_changed_after_adversarial() {/,/^}/p" "$G163_PA" > "$G163_T/fn.sh"; PIPELINE_DIR="$G163_L/.apd/pipeline" bash -c "source \"$G163_T/fn.sh\"; _changed_after_adversarial"'
+
+# ---- 3a. v8.1.3: the record of the tree the adversarial pass starts on (track-agent)
+_vfy163() { "$APD_PLUGIN_ROOT/bin/compiled/validate-agent-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" verify -step adversarial-tree -pipeline-dir "$1/.apd/pipeline" >/dev/null 2>&1; }
+_fp163() { ( cd "$1" && PROJECT_DIR="$1" PIPELINE_DIR="$1/.apd/pipeline" bash -c 'source "$0/bin/lib/verified-tree.sh"; _vt_fingerprint' "$APD_PLUGIN_ROOT" ); }
+_rec163() { head -1 "$1/.apd/pipeline/adversarial-tree.done" 2>/dev/null | cut -d'|' -f3; }
+G163_R1=$(G163_GIT=1 _mk163 r1 'SUPERVISION_WHEN=after-change' reviewer)
+G163_R1RC=$(_ta163 "$G163_R1" aabbccddeeff3101); G163_R1FP=$(_fp163 "$G163_R1")
+_c163 "track-agent: the first adversarial start of an after-change run records the tree it starts on — signed, the tree the verifier step would sign" \
+    '[ "$G163_R1RC" = 0 ] && [ -n "$G163_R1FP" ] && G163_RR=$(_rec163 "$G163_R1") && [ "${G163_RR%.*.*}" = "$G163_R1FP" ] && [ "$(printf "%s" "$G163_RR" | awk -F. "{ print NF }")" = 4 ] && _vfy163 "$G163_R1"'
+G163_R1CK=$(cksum < "$G163_R1/.apd/pipeline/adversarial-tree.done")
+printf '%s|stop|adversarial-reviewer|aabbccddeeff3101\n' "$(_v67_ts 40)" >> "$G163_R1/.apd/pipeline/.agents"
+printf '// later\n' >> "$G163_R1/src/b.php"; touch "$G163_R1/.apd/pipeline/.adversarial-pending"
+G163_R1RC=$(_ta163 "$G163_R1" aabbccddeeff3102)
+_c163 "… a later adversarial start (after a change) leaves the first record as it was" \
+    '[ "$G163_R1RC" = 0 ] && grep -q "|start|adversarial-reviewer|aabbccddeeff3102" "$G163_R1/.apd/pipeline/.agents" && [ "$(cksum < "$G163_R1/.apd/pipeline/adversarial-tree.done")" = "$G163_R1CK" ]'
+G163_R2=$(G163_GIT=1 _mk163 r2 '' reviewer); _ta163 "$G163_R2" aabbccddeeff3103 >/dev/null
+_c163 "track-agent: supervision=always (no key) — no record (nothing measured)" \
+    'grep -q "|start|adversarial-reviewer|aabbccddeeff3103" "$G163_R2/.apd/pipeline/.agents" && [ ! -e "$G163_R2/.apd/pipeline/adversarial-tree.done" ]'
+G163_R3=$(G163_GIT=1 _mk163 r3 'SUPERVISION_WHEN=after-change' reviewer)
+( cd "$G163_R3" && APD_PROJECT_DIR="$G163_R3" APD_RUNTIME=codex bash "$G163_TA" --event SubagentStart --agent-type adversarial-reviewer --agent-id aabbccddeeff3104 ) >/dev/null 2>&1
+_c163 "track-agent under APD_RUNTIME=codex — no record" '[ ! -e "$G163_R3/.apd/pipeline/adversarial-tree.done" ]'
+( cd "$G163_R3" && APD_PROJECT_DIR="$G163_R3" bash "$G163_TA" --event SubagentStart --agent-type backend-builder --agent-id aabbccddeeff1105 ) >/dev/null 2>&1
+_c163 "track-agent: another agent's start — no record" '[ ! -e "$G163_R3/.apd/pipeline/adversarial-tree.done" ]'
+G163_R4=$(G163_GIT=1 _mk163 r4 'SUPERVISION_WHEN=after-change' reviewer)
+mkdir -p "$G163_T/slowgit"; printf '#!/bin/sh\nexec sleep 20\n' > "$G163_T/slowgit/git"; chmod +x "$G163_T/slowgit/git"
+G163_S0=$SECONDS
+( cd "$G163_R4" && APD_PROJECT_DIR="$G163_R4" PATH="$G163_T/slowgit:$PATH" bash "$G163_TA" --event SubagentStart --agent-type adversarial-reviewer --agent-id aabbccddeeff3106 ) >/dev/null 2>&1; G163_R4RC=$?
+G163_R4T=$((SECONDS - G163_S0))
+_c163 "track-agent with a git that hangs: back within the 3 s hook limit, exit 0, the start recorded, no record (so the supervisor is owed)" \
+    '[ "$G163_R4RC" = 0 ] && [ "$G163_R4T" -le 3 ] && grep -q "|start|adversarial-reviewer|aabbccddeeff3106" "$G163_R4/.apd/pipeline/.agents" && [ ! -e "$G163_R4/.apd/pipeline/adversarial-tree.done" ] && ! pgrep -f "$G163_T/slowgit" >/dev/null 2>&1'
+printf '%s|stop|adversarial-reviewer|aabbccddeeff3106\n' "$(_v67_ts 40)" >> "$G163_R4/.apd/pipeline/.agents"; printf '// fix\n' >> "$G163_R4/src/b.php"
+touch "$G163_R4/.apd/pipeline/.adversarial-pending"; _ta163 "$G163_R4" aabbccddeeff3107 >/dev/null
+_c163 "… a second adversarial start after a change does not take the record the first one could not (it would miss that change)" \
+    'grep -q "|start|adversarial-reviewer|aabbccddeeff3107" "$G163_R4/.apd/pipeline/.agents" && [ ! -e "$G163_R4/.apd/pipeline/adversarial-tree.done" ]'
+G163_R5=$(G163_GIT=1 _mk163 r5 'SUPERVISION_WHEN=after-change' reviewer); _snap163 "$G163_R5"; G163_R5CK=$(cksum < "$G163_R5/.apd/pipeline/adversarial-tree.done")
+printf '// later\n' >> "$G163_R5/src/b.php"; _snap163 "$G163_R5"
+_c163 "_vt_adv_snapshot never writes over an existing record" '[ "$(cksum < "$G163_R5/.apd/pipeline/adversarial-tree.done")" = "$G163_R5CK" ]'
+G163_R6=$(G163_GIT=1 _mk163 r6 'SUPERVISION_WHEN=after-change' reviewer); G163_RG=$(command -v git)
+mkdir -p "$G163_T/slowadd" "$G163_T/r6tmp"; printf '#!/bin/sh\ncase " $* " in *" add "*|*" write-tree "*) exec sleep 20 ;; esac\nexec "%s" "$@"\n' "$G163_RG" > "$G163_T/slowadd/git"; chmod +x "$G163_T/slowadd/git"
+( cd "$G163_R6" && APD_PROJECT_DIR="$G163_R6" TMPDIR="$G163_T/r6tmp" PATH="$G163_T/slowadd:$PATH" bash "$G163_TA" --event SubagentStart --agent-type adversarial-reviewer --agent-id aabbccddeeff3108 ) >/dev/null 2>&1
+_c163 "track-agent, the measuring killed at the deadline after it made its temporary files: nothing left in TMPDIR, no record (audit C1)" \
+    '[ -z "$(ls -A "$G163_T/r6tmp" 2>/dev/null)" ] && [ ! -e "$G163_R6/.apd/pipeline/adversarial-tree.done" ] && ! pgrep -f "$G163_T/slowadd" >/dev/null 2>&1'
+_c163 "_vt_fingerprint reads no list of paths from the environment: _VT_ALSO_OUT=. changes nothing (audit B1)" \
+    'printf "// b1\n" >> "$G163_R6/src/b.php"; G163_F1=$(_fp163 "$G163_R6"); G163_F2=$(_VT_ALSO_OUT=. _fp163 "$G163_R6"); [ -n "$G163_F1" ] && [ "$G163_F1" = "$G163_F2" ]'
+_c163 "the orchestrator cannot write adversarial-tree.done (pipeline-state guard)" \
+    '! ( cd "$G163_R1" && APD_PROJECT_DIR="$G163_R1" bash "$APD_PLUGIN_ROOT/bin/core/guard-pipeline-state" --file-path "$G163_R1/.apd/pipeline/adversarial-tree.done" >/dev/null 2>&1 )'
+_guide_marker "$G163_R1" "g163-next"; _pa163 "$G163_R1" spec "g163-next" >/dev/null 2>&1
+_c163 "a spec re-advance removes the record with the step flags" '[ -f "$G163_R1/.apd/pipeline/spec.done" ] && [ ! -e "$G163_R1/.apd/pipeline/adversarial-tree.done" ]'
 
 # ---- 3b. v8.1.2: no snapshot of agent definitions any more
 G163_SS="$G163_T/ssproj"; mkdir -p "$G163_SS/.apd/pipeline" "$G163_SS/.claude/agents" "$G163_SS/.claude/memory"; echo "PROJECT_NAME=ss" > "$G163_SS/.apd/config"
@@ -21322,6 +21485,24 @@ _c163 "outside a git checkout: refused with the reason (the origin is a commit),
     '( cd "$G163_NG" && APD_PROJECT_DIR="$G163_NG" bash "$G163_PA" escape f.txt "x" cr 2>&1 ) | grep -q "escape needs a git checkout" && [ ! -e "$G163_NG/.claude/memory/escapes.log" ]'
 G163_RC=$(_esc163 "$G163_E/src/a.php:3" "absolute path" sup)
 _c163 "an absolute path inside the project is read as the project-relative one" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "|src/a.php:3|"'
+# v8.1.3: blame -w -M — a re-indent and a move within the file are not the origin
+printf '<?php\n$x = 1;\n$y = compute_the_value_of_something($x);\necho $y;\n' > "$G163_E/src/c.php"
+printf '<?php\n$first_long_statement_alpha = alpha_function_call(1);\n$second_long_statement_beta = beta_function_call(2);\n$third_long_statement_gamma = gamma_function_call(3);\n' > "$G163_E/src/d.php"
+_git163 add -A; _git163 commit -q -m "feat: c and d (origin)"; G163_SHC=$(git -C "$G163_E" rev-parse HEAD | cut -c1-12)
+printf '<?php\ntry {\n    $x = 1;\n    $y = compute_the_value_of_something($x);\n    echo $y;\n} catch (E $e) {}\n' > "$G163_E/src/c.php"
+printf '<?php\n$third_long_statement_gamma = gamma_function_call(3);\n$first_long_statement_alpha = alpha_function_call(1);\n$second_long_statement_beta = beta_function_call(2);\n' > "$G163_E/src/d.php"
+_git163 add -A; _git163 commit -q -m "refactor: wrap in try, reorder"
+G163_RC=$(_esc163 src/c.php:4 "a line only re-indented by a later commit" adv)
+_c163 "escape: a line a later commit only re-indented names the commit that wrote it (blame -w, v8.1.3)" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "origin=$G163_SHC "'
+G163_RC=$(_esc163 src/d.php:2 "a line a later commit only moved" adv)
+_c163 "escape: a line a later commit only moved within the file names the commit that wrote it (blame -M, v8.1.3)" '[ "$G163_RC" = 0 ] && _elog163 | tail -1 | grep -q "origin=$G163_SHC "'
+
+# ---- 4b. v8.1.3: guard-git lets a read of core.hooksPath through (v8.0.0 refused it as --no-verify)
+_gg163() { ( cd "$G163_E" && APD_PROJECT_DIR="$G163_E" bash "$APD_PLUGIN_ROOT/bin/core/guard-git" --command "$1" ${2:+--agent-type "$2"} >/dev/null 2>&1 ); echo $?; }
+_c163 "guard-git: git config --get core.hooksPath is a read — allowed for the orchestrator and for a pipeline agent" \
+    '[ "$(_gg163 "git config --get core.hooksPath")" = 0 ] && [ "$(_gg163 "git config --get core.hooksPath" adversarial-reviewer)" = 0 ]'
+_c163 "guard-git: setting core.hooksPath stays refused (orchestrator and agent), and so does the bare form" \
+    '[ "$(_gg163 "git config core.hooksPath /dev/null")" = 2 ] && [ "$(_gg163 "git config core.hooksPath /dev/null" backend-builder)" = 2 ] && [ "$(_gg163 "git config core.hooksPath")" = 2 ]'
 
 # ---- 5. text
 G163_GCC="$REPO_ROOT/skills/apd-pipeline-guide/SKILL.md"; G163_GCX="$APD_PLUGIN_ROOT/skills/apd-pipeline-guide/SKILL.md"
