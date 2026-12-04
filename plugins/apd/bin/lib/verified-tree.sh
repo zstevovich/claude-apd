@@ -148,48 +148,111 @@ _vt_index_tree() {
     printf '%s' "$tree"
 }
 
-# _vt_adv_rest → what else decides what a commit carries or what the tree hides:
-# the stash ref; what hides a file from `git add -A` without being in the tree —
-# the ignore sources outside it (.git/info/exclude, core.excludesFile, the
-# global ignore file; sparse checkout needs no line: with a file outside its
-# list `git add -A` fails, so the measurement is empty and the supervisor owed);
-# and every nested repository within three levels outside .git/.claude/.apd (its
-# tree, index and HEAD — efiskalizacija's plugins/ is ignored and holds two).
-# Not the whole configuration: no setting found that hides a change from the
-# measurement and not from the commit, and any edit to it (or a hook's
-# environment that differs from the shell's) would owe the supervisor.
-# Fails when a nested repository cannot be measured.
+# _vt_nested <dir> → `<HEAD> <tree> <staged>` of a repository nested in the
+# project, measured WITHOUT running git under that repository's configuration:
+# a builder can write it, and a core.fsmonitor hook or a clean filter there
+# would run with the rights of the hook and the verifier (v8.1.3 security
+# review). A throwaway repository read under no configuration at all — not the
+# nested one's, not the user's, not the system's — adds the nested files to an
+# empty index (none of its stat data is trusted), records the nested
+# repository as a gitlink the way git records one (its HEAD), and reads the
+# nested index as data (`ls-files -s`); an index that is not a regular file is
+# not opened. Fails when any of it cannot be measured.
+_vt_nested() {
+    local d="$1" tmp out
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/apd-vt.$$.XXXXXX" 2>/dev/null) || return 1
+    out=$(
+        unset GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_SYSTEM
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
+        git init -q --template= "$tmp/w" >/dev/null 2>&1 || exit 1
+        export GIT_DIR="$tmp/w/.git"
+        if [ -d "$d/.git" ]; then gi="$d/.git/index"
+        elif [ -f "$d/.git" ]; then
+            g=$(sed -n 's/^gitdir: //p' "$d/.git" 2>/dev/null | head -1); [ -n "$g" ] || exit 1
+            case "$g" in (/*) ;; (*) g="$d/$g" ;; esac
+            gi="$g/index"
+        else exit 1; fi
+        if [ -e "$gi" ] && [ ! -f "$gi" ]; then exit 1; fi
+        cd "$d" 2>/dev/null || exit 1
+        GIT_WORK_TREE="$d" GIT_INDEX_FILE="$tmp/i1" git add -A -- . >/dev/null 2>&1 || exit 1
+        tree=$(GIT_WORK_TREE="$d" GIT_INDEX_FILE="$tmp/i1" git write-tree 2>/dev/null) && [ -n "$tree" ] || exit 1
+        cd "${d%/*}" 2>/dev/null || exit 1
+        GIT_WORK_TREE="${d%/*}" GIT_INDEX_FILE="$tmp/i2" git add -f -- "${d##*/}" >/dev/null 2>&1
+        hd=$(GIT_INDEX_FILE="$tmp/i2" git ls-files -s 2>/dev/null | git hash-object --stdin 2>/dev/null)
+        st=$(GIT_INDEX_FILE="$gi" git ls-files -s 2>/dev/null) || exit 1
+        st=$(printf '%s' "$st" | git hash-object --stdin 2>/dev/null)
+        [ -n "$hd" ] && [ -n "$st" ] || exit 1
+        printf '%s %s %s\n' "$hd" "$tree" "$st"
+    )
+    rm -rf "$tmp" 2>/dev/null
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+}
+
+# _vt_adv_rest → what else decides what a commit carries or what git sees:
+# the stash ref; the ignore sources outside the tree (.git/info/exclude, core.excludesFile, the global ignore file; sparse
+# checkout needs no line: with a file outside its list `git add -A` fails, so
+# the measurement is empty and the supervisor owed); and every nested
+# repository within three levels outside .git/.claude/.apd (_vt_nested —
+# efiskalizacija's plugins/ is ignored and holds two). Fails when a nested
+# repository cannot be measured.
 _vt_adv_rest() {
-    local gd f g n wt ix
+    local f g n nr
     cd "$PROJECT_DIR" 2>/dev/null || return 1
-    gd=$(git rev-parse --git-dir 2>/dev/null) || return 1
+    git rev-parse --git-dir >/dev/null 2>&1 || return 1
     printf 'stash %s\n' "$(git rev-parse -q --verify refs/stash 2>/dev/null)"
-    for f in "$gd/info/exclude" "$(git config --path --get core.excludesFile 2>/dev/null)" "${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"; do
+    # --git-path: in a linked worktree git reads the common directory's exclude
+    # file, not one under .git/worktrees/<name> (audit pass 2, W1)
+    for f in "$(git rev-parse --git-path info/exclude 2>/dev/null)" "$(git config --path --get core.excludesFile 2>/dev/null)" "${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"; do
         [ -n "$f" ] || continue
         if [ -f "$f" ]; then printf 'file %s %s\n' "$f" "$(cksum < "$f" 2>/dev/null)"; else printf 'file %s -\n' "$f"; fi
     done
     while IFS= read -r g; do
         n=${g%/.git}; n=${n#./}
-        wt=$(PROJECT_DIR="$PROJECT_DIR/$n"; _vt_fingerprint)
-        ix=$(PROJECT_DIR="$PROJECT_DIR/$n"; _vt_index_tree)
-        [ -n "$wt" ] && [ -n "$ix" ] || return 1
-        printf 'nested %s %s %s\n' "$n" "$wt" "$ix"
+        nr=$(_vt_nested "$PROJECT_DIR/$n") || return 1
+        printf 'nested %s %s\n' "$n" "$nr"
     done < <(find . -maxdepth 3 \( -path ./.git -o -path ./.claude -o -path ./.apd \) -prune -o -name .git -print 2>/dev/null | LC_ALL=C sort)
     return 0
 }
 
 # _vt_adv_fingerprint → `<HEAD>.<tree>.<index>.<digest>`: the working tree as
 # _vt_fingerprint measures it (agent memory also left out), the index as staged,
-# and a digest of _vt_adv_rest. Git's location and configuration variables are
-# dropped first, so a prefix on the command that runs the verifier cannot point
-# the measurement at another repository, index or ignore list (GIT_CONFIG_KEY_n
-# without GIT_CONFIG_COUNT is not read). Empty when any part cannot be measured.
+# and a digest of _vt_adv_rest. Git's location variables are dropped first, so a
+# prefix on the command that runs the verifier cannot point the measurement at
+# another repository or index. Its configuration variables are KEPT — the
+# measurement reads what the user's git reads (dropping an exported
+# GIT_CONFIG_GLOBAL measured another file; audit pass 2, N1). The configuration
+# itself is not part of the record: every setting found that changes what
+# `git add -A` sees is set below for the measurement, and nothing is measured
+# when the project is not inside the work tree git reports (core.worktree
+# pointed at a copy of the tree as it was would otherwise be measured).
+# Then what lets git leave a file unread, or hash something other than the
+# file, is set off for every git call here (appended to any GIT_CONFIG_COUNT
+# entries), whatever the configuration says: a core.fsmonitor hook answering
+# "nothing changed", relaxed stat checks (core.trustctime, core.checkStat), an
+# ignored exec bit (core.fileMode), and every clean filter (emptied, not
+# required) — every file is read as it is, as _vt_fingerprint already does for
+# assume-unchanged (audit pass 2, V1/V3: set up before the adversarial start and
+# undone after the verifier, each hid a builder's change). Empty when any part
+# cannot be measured.
 _vt_adv_fingerprint() {
     (
         unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
-              GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT \
-              GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CEILING_DIRECTORIES \
+              GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CEILING_DIRECTORIES \
               GIT_NAMESPACE GIT_DISCOVERY_ACROSS_FILESYSTEM
+        n=${GIT_CONFIG_COUNT:-0}; case "$n" in (''|*[!0-9]*) n=0 ;; esac
+        set -- core.fsmonitor false core.fileMode true core.trustctime true core.checkStat default
+        while IFS= read -r k; do
+            set -- "$@" "$k.clean" "" "$k.process" "" "$k.required" false
+        done < <(git -C "$PROJECT_DIR" config --name-only --get-regexp '^filter\..*\.(clean|smudge|process|required)$' 2>/dev/null | sed 's/\.[^.]*$//' | LC_ALL=C sort -u)
+        while [ "$#" -gt 1 ]; do
+            export "GIT_CONFIG_KEY_$n=$1" "GIT_CONFIG_VALUE_$n=$2"; n=$((n + 1)); shift 2
+        done
+        export "GIT_CONFIG_COUNT=$n"
+        top=$(cd "$PROJECT_DIR" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || exit 0
+        top=$(cd "$top" 2>/dev/null && pwd -P) || exit 0
+        pd=$(cd "$PROJECT_DIR" 2>/dev/null && pwd -P) || exit 0
+        case "$pd/" in ("$top"/*) ;; (*) exit 0 ;; esac
         # shellcheck disable=SC2086
         main=$(_vt_fingerprint $_VT_ADV_OUT); [ -n "$main" ] || exit 0
         # shellcheck disable=SC2086

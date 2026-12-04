@@ -21118,7 +21118,13 @@ _mk163() {
     [ -n "${G163_NOADV:-}" ] && rm -f "$d/.claude/agents/adversarial-reviewer.md"
     if [ -n "${G163_GIT:-}" ]; then   # v8.1.3: a git work tree — src/a.php changed by the task, src/b.php untouched
         mkdir -p "$d/src"; printf 'a1\n' > "$d/src/a.php"; printf 'b1\n' > "$d/src/b.php"
-        ( cd "$d" && git init -q && git add src tests && git -c user.name=g163 -c user.email=g163@x -c commit.gpgsign=false commit -q -m base ) >/dev/null 2>&1
+        if [ -n "${G163_LINKED:-}" ]; then   # the project is a linked worktree of a repository beside it (apd run-role)
+            mv "$d" "$d.pre"; mkdir -p "$d.main"; cp -R "$d.pre/src" "$d.pre/tests" "$d.main/"
+            ( cd "$d.main" && git init -q && git add src tests && git -c user.name=g163 -c user.email=g163@x -c commit.gpgsign=false commit -q -m base && git worktree add -q --detach "$d" ) >/dev/null 2>&1
+            cp -R "$d.pre/." "$d/"; rm -rf "$d.pre"
+        else
+            ( cd "$d" && git init -q && git add src tests && git -c user.name=g163 -c user.email=g163@x -c commit.gpgsign=false commit -q -m base ) >/dev/null 2>&1
+        fi
         printf 'a2\n' >> "$d/src/a.php"
         if [ -n "${G163_NESTED:-}" ]; then   # an ignored directory holding a repository of its own (efiskalizacija's plugins/)
             printf 'plugins/\n' > "$d/.gitignore"; mkdir -p "$d/plugins/w"; printf 'w1\n' > "$d/plugins/w/w.php"
@@ -21227,7 +21233,7 @@ _c163 "rollback of the builder step with no adversarial state: no wiped=1 (as be
 # at the adversarial start (_snap163; track-agent itself: s1t and section 3a),
 # and the ledger keeps one timeline (builder 1–11, code review 13–23, adversarial
 # 30–40) so a row that is green on v8.1.2 is green for the reason it names.
-_snap163() { ( cd "$1" && PROJECT_DIR="$1" PIPELINE_DIR="$1/.apd/pipeline" APD_PLUGIN_ROOT="$APD_PLUGIN_ROOT" bash -c 'source "$APD_PLUGIN_ROOT/bin/lib/verified-tree.sh"; _vt_adv_snapshot 30' ) >/dev/null 2>&1; }
+_snap163() { ( cd "$1" && eval "env ${G163_SENV:-} PROJECT_DIR=\"\$1\" PIPELINE_DIR=\"\$1/.apd/pipeline\" APD_PLUGIN_ROOT=\"\$APD_PLUGIN_ROOT\" bash -c 'source \"\$APD_PLUGIN_ROOT/bin/lib/verified-tree.sh\"; _vt_adv_snapshot 30'" ) >/dev/null 2>&1; }
 # _sv163 <name> <config> <ledger lines after the adversarial stop> [shell run in the project after the start]
 _sv163() {
     local d; d=$(G163_GIT=1 _mk163 "$1" "$2" reviewer)
@@ -21314,9 +21320,79 @@ _c163 "after-change, a staged change hidden by a GIT_INDEX_FILE prefix naming a 
 G163_PRE='printf "/*\n!/src/new.php\n" > .git/info/sparse-checkout' _sv163 s26 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/new.php && git config core.sparseCheckout true'
 _c163 "after-change, a new file hidden by turning sparse checkout on (its list already there): owed — git add -A fails on it, nothing measured (audit A5)" \
     '_owed163 s26 && grep -q "the working tree could not be measured" "$G163_T/s26.verifier.out"'
-G163_NESTED=1 G163_PRE='mkdir -p plugins/b && printf "gitdir: /nonexistent-g163\n" > plugins/b/.git' _sv163 s27 'SUPERVISION_WHEN=after-change' '' ''
-_c163 "after-change, a nested repository that cannot be measured: no record, owed (it could hide any change)" \
+G163_NESTED=1 G163_PRE='chmod 000 plugins/w/w.php' _sv163 s27 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "after-change, a nested repository that cannot be measured (a file in it cannot be read): no record, owed (it could hide any change)" \
     '[ ! -e "$G163_T/s27/.apd/pipeline/adversarial-tree.done" ] && _owed163 s27'
+G163_NESTED=1 G163_PRE='mkdir -p plugins/b && printf "b\n" > plugins/b/b.php && printf "gitdir: /nonexistent-g163\n" > plugins/b/.git' _sv163 s27d 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "after-change, a nested .git file that points nowhere: its files are measured, nothing is staged there — nothing changed, not owed" '_free163 s27d'
+G163_NESTED=1 G163_PRE='mkdir -p plugins/b && printf "b\n" > plugins/b/b.php && printf "gitdir: /nonexistent-g163\n" > plugins/b/.git' _sv163 s27e 'SUPERVISION_WHEN=after-change' '' 'printf "b2\n" >> plugins/b/b.php'
+_c163 "after-change, a change in that directory is still seen: owed" '_owed163 s27e'
+# v8.1.3 automatic security review of the commit — what measuring may run
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$G163_T/sec1.fsmon.ran" > "$G163_T/sec1.fsmon"; chmod +x "$G163_T/sec1.fsmon"
+printf '#!/bin/sh\ntouch "%s"\ncat\n' "$G163_T/sec1.clean.ran" > "$G163_T/sec1.clean"; chmod +x "$G163_T/sec1.clean"
+G163_NESTED=1 G163_PRE="git -C plugins/w config core.fsmonitor '$G163_T/sec1.fsmon' && git -C plugins/w config filter.apdx.clean '$G163_T/sec1.clean' && printf '* filter=apdx\n' > plugins/w/.gitattributes" \
+    _sv163 sec1 'SUPERVISION_WHEN=after-change' '' 'printf "w2\n" >> plugins/w/w.php'
+_c163 "a nested repository's own configuration (a core.fsmonitor hook, a clean filter: files a builder can write) runs nothing when the start and the verifier measure it, and the change is still seen (security review)" \
+    '[ ! -e "$G163_T/sec1.fsmon.ran" ] && [ ! -e "$G163_T/sec1.clean.ran" ] && _owed163 sec1'
+mkdir -p "$G163_T/sec1bhome"; printf '[filter "apdy"]\n\tclean = %s\n' "$G163_T/sec1b.clean" > "$G163_T/sec1bhome/.gitconfig"
+printf '#!/bin/sh\ntouch "%s"\ncat\n' "$G163_T/sec1b.clean.ran" > "$G163_T/sec1b.clean"; chmod +x "$G163_T/sec1b.clean"
+G163_NESTED=1 G163_PRE="printf '* filter=apdy\n' > plugins/w/.gitattributes" G163_VENV="HOME=$G163_T/sec1bhome XDG_CONFIG_HOME=$G163_T/sec1bhome/.config" \
+    _sv163 sec1b 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "a nested repository is measured under no configuration at all: a filter from the user's configuration does not run there either (security review)" \
+    '[ ! -e "$G163_T/sec1b.clean.ran" ] && _owed163 sec1b'
+printf '#!/bin/bash\nif [ -e "%s" ]; then printf "apdtok\\0"; else printf "apdtok\\0/\\0"; fi\n' "$G163_T/sec2.quiet" > "$G163_T/sec2.fsmon"; chmod +x "$G163_T/sec2.fsmon"
+G163_PRE="git config core.fsmonitor '$G163_T/sec2.fsmon' && git status --porcelain" \
+    _sv163 sec2 'SUPERVISION_WHEN=after-change' '' "printf '// fix\n' >> src/b.php && touch '$G163_T/sec2.quiet'"
+_c163 "a core.fsmonitor hook set before the start that answers nothing changed at the verifier does not hide a change: every file is read, as for assume-unchanged (security review)" '_owed163 sec2'
+G163_PRE="mkdir -p '$G163_T/sec3.copy' && tar cf - --exclude=./.git . | (cd '$G163_T/sec3.copy' && tar xf -)" \
+    _sv163 sec3 'SUPERVISION_WHEN=after-change' '' "printf '// fix\n' >> src/b.php && git config core.worktree '$G163_T/sec3.copy'"
+_c163 "core.worktree set after the start to a copy of the tree as it was (git would measure the copy): owed — the project is not inside the work tree git reports, nothing is measured" \
+    '_owed163 sec3 && grep -q "the working tree could not be measured" "$G163_T/sec3.verifier.out"'
+G163_S4=$(G163_GIT=1 G163_NESTED=1 _mk163 sec4 'SUPERVISION_WHEN=after-change' reviewer)
+mkdir -p "$G163_S4/plugins/v" "$G163_T/sec4gd"; printf 'v\n' > "$G163_S4/plugins/v/v.php"; printf 'gitdir: %s\n' "$G163_T/sec4gd" > "$G163_S4/plugins/v/.git"; mkfifo "$G163_T/sec4gd/index"
+G163_S4RC=$( cd "$G163_S4" && PROJECT_DIR="$G163_S4" PIPELINE_DIR="$G163_S4/.apd/pipeline" APD_PLUGIN_ROOT="$APD_PLUGIN_ROOT" \
+    bash -c 'source "$APD_PLUGIN_ROOT/bin/lib/verified-tree.sh"; _vt_bounded 4 "$1" _vt_adv_fingerprint; echo $?' _ "$G163_T/sec4.out" 2>/dev/null )
+_c163 "a nested index that is not a regular file (a FIFO behind a gitdir: file a builder can write) is not read: the measuring ends at once with nothing measured" \
+    '[ "$G163_S4RC" != 124 ] && [ ! -s "$G163_T/sec4.out" ]'
+G163_NESTED=1 G163_PRE='printf "not an index\n" > plugins/w/.git/index' _sv163 sec6 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "a nested index git cannot read: no record, owed" '[ ! -e "$G163_T/sec6/.apd/pipeline/adversarial-tree.done" ] && _owed163 sec6'
+mkdir -p "$G163_T/sec5home"; printf '[core]\n\tattributesFile = %s\n[filter "apdh"]\n\tclean = cat %s\n' "$G163_T/sec5.attr" "$G163_T/sec5.orig" > "$G163_T/sec5home/.gitconfig"; printf 'src/b.php filter=apdh\n' > "$G163_T/sec5.attr"
+mkdir -p "$G163_T/sec5start"
+G163_PRE="cp src/b.php '$G163_T/sec5.orig'" G163_SENV="HOME=$G163_T/sec5start XDG_CONFIG_HOME=$G163_T/sec5xdg" G163_VENV="HOME=$G163_T/sec5home XDG_CONFIG_HOME=$G163_T/sec5xdg" \
+    _sv163 sec5 'SUPERVISION_WHEN=after-change' '' "printf '// fix\n' >> src/b.php"
+_c163 "a HOME prefix on the verifier (XDG_CONFIG_HOME the same) naming a .gitconfig with a clean filter that hands git the old content: owed (audit pass 2, V2)" '_owed163 sec5'
+mkdir -p "$G163_T/n1home"; printf '[core]\n\texcludesFile = %s\n' "$G163_T/n1.excl" > "$G163_T/n1home/.gitconfig"; printf '*.gen.php\n' > "$G163_T/n1.excl"; : > "$G163_T/n1.cfg"
+G163_SENV="HOME=$G163_T/n1home GIT_CONFIG_GLOBAL=$G163_T/n1.cfg" G163_VENV="HOME=$G163_T/n1home GIT_CONFIG_GLOBAL=$G163_T/n1.cfg" \
+    _sv163 n1 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/x.gen.php'
+_c163 "a GIT_CONFIG_GLOBAL the user exports is read as the user's git reads it: a new file that only ~/.gitconfig would hide is seen, owed (audit pass 2, N1)" '_owed163 n1'
+G163_SENV="HOME=$G163_T/n1home GIT_CONFIG_GLOBAL=$G163_T/n1.cfg" G163_VENV="HOME=$G163_T/n1home GIT_CONFIG_GLOBAL=$G163_T/n1.cfg" \
+    _sv163 n1c 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "… and with it exported at both ends and nothing changed: not owed" '_free163 n1c'
+printf '[core]\n\texcludesFile = %s\n' "$G163_T/n1.excl" > "$G163_T/sec7.cfg"
+G163_VENV="GIT_CONFIG_GLOBAL=$G163_T/sec7.cfg" _sv163 sec7 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/x.gen.php'
+_c163 "a GIT_CONFIG_GLOBAL prefix on the verifier only, hiding a new file: owed — the configuration list differs" '_owed163 sec7'
+G163_SENV="HOME=$G163_T/n1home GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=$G163_T/n1.cfg" G163_VENV="$G163_SENV" \
+    _sv163 n2 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/x.gen.php'
+_c163 "GIT_CONFIG_COUNT entries the user exports are kept beside core.fsmonitor=false: a new file only ~/.gitconfig would hide is seen, owed" '_owed163 n2'
+printf '#!/bin/sh\ntouch "%s"\ncat\n' "$G163_T/sec8.clean.ran" > "$G163_T/sec8.clean"; chmod +x "$G163_T/sec8.clean"
+G163_NESTED=1 G163_PRE="printf '* filter=apdq\n' > plugins/w/.gitattributes" G163_VENV="GIT_CONFIG_PARAMETERS=\"'filter.apdq.clean'='$G163_T/sec8.clean'\"" \
+    _sv163 sec8 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "… nor a filter given on the command line of the verifier (GIT_CONFIG_PARAMETERS): the nested measurement runs it nowhere (nothing changed: not owed)" '[ ! -e "$G163_T/sec8.clean.ran" ] && _free163 sec8'
+G163_PRE="cp src/b.php '$G163_T/v1.orig' && git config filter.apdv.clean 'cat $G163_T/v1.orig' && printf 'src/b.php filter=apdv\n' > .git/info/attributes" \
+    _sv163 v1 'SUPERVISION_WHEN=after-change' '' "printf 'EVIL\n' >> src/b.php"
+_c163 "a clean filter set up BEFORE the start that hands git the old content does not hide a builder's change: filters are off for the measurement (audit pass 2, V1)" '_owed163 v1'
+G163_PRE="cp src/b.php '$G163_T/v1c.orig' && git config filter.apdv.clean 'cat $G163_T/v1c.orig' && git config filter.apdv.required true && printf 'src/b.php filter=apdv\n' > .git/info/attributes" \
+    _sv163 v1c 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "… a required filter is measured too (emptied AND not required — git refuses an empty required one): nothing changed, not owed" '_free163 v1c'
+G163_PRE='git config core.fileMode false' _sv163 v3 'SUPERVISION_WHEN=after-change' '' 'chmod +x src/b.php'
+_c163 "core.fileMode=false set before the start does not hide a new exec bit: owed (audit pass 2, V3)" '_owed163 v3'
+G163_PRE='git config core.trustctime false && git config core.checkStat minimal && touch -t 202001010000 src/b.php && git update-index -q --refresh' \
+    _sv163 v4 'SUPERVISION_WHEN=after-change' '' 'sleep 1 && printf "b2\n" > src/b.php && touch -t 202001010000 src/b.php'
+_c163 "relaxed stat checks set before the start do not hide a same-size edit with its old mtime put back, a second later (git compares ctime in seconds): owed" '_owed163 v4'
+G163_LINKED=1 _sv163 w1 'SUPERVISION_WHEN=after-change' '' 'printf "x\n" > src/n.php && printf "/src/n.php\n" >> "$(git rev-parse --git-path info/exclude)"'
+_c163 "in a linked worktree, a new file hidden by a line in the exclude file git reads there (the common one): owed (audit pass 2, W1)" '_owed163 w1'
+G163_LINKED=1 _sv163 w1c 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "… a linked worktree with nothing changed: not owed" '_free163 w1c'
 G163_NESTED=1 _sv163 s19 'SUPERVISION_WHEN=after-change' '' 'printf "w2\n" >> plugins/w/w.php'
 _c163 "after-change, a change inside a nested repository under an ignored directory: owed (audit A4)" '_owed163 s19'
 G163_NESTED=1 _sv163 s19s 'SUPERVISION_WHEN=after-change' '' 'cp plugins/w/w.php "$G163_T/s19s.keep" && printf "EVIL\n" >> plugins/w/w.php && git -C plugins/w add w.php && cp "$G163_T/s19s.keep" plugins/w/w.php'

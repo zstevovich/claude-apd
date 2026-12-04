@@ -661,7 +661,10 @@ _review_mode() {
 # reviewer started or resumed at or after the first adversarial start with no
 # later stop: it may still write after this step. An agent started before the
 # adversarial pass and never stopped (the AVL-1 builder) does not count — what
-# it wrote before the pass is in the record, what it wrote after is a change.
+# it wrote before the pass is in the record, what it wrote after it and before
+# this measurement is a change; what it writes after this step is not
+# supervised (the ledger cannot tell it from a builder killed without a stop;
+# stated, audit pass 2).
 _changed_after_adversarial() {
     local rec now
     _CAA_WHY=""
