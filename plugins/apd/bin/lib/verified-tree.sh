@@ -259,6 +259,13 @@ _vt_adv_fingerprint() {
         unset GIT_CONFIG_PARAMETERS
         unset GIT_CONFIG
         n=${GIT_CONFIG_COUNT:-0}; case "$n" in (''|*[!0-9]*) n=0 ;; esac
+        # git reads the count in base 10; the shell's arithmetic would read a
+        # leading zero as octal and wrap past 2^63, and the settings below would
+        # land under keys git never reads (third security review): the count is
+        # made decimal, and one of ten digits or more (git refuses it or needs a
+        # billion entries) measures nothing
+        while :; do case "$n" in (0?*) n=${n#0} ;; (*) break ;; esac; done
+        case "$n" in (??????????*) exit 0 ;; esac
         set -- core.fsmonitor false core.fileMode true core.trustctime true core.checkStat default
         while IFS= read -r k; do
             set -- "$@" "$k.clean" "" "$k.process" "" "$k.required" false

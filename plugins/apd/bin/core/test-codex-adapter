@@ -21400,6 +21400,18 @@ _c163 "… and the .git file is part of the record: pointed at another directory
 G163_NESTED=1 G163_PRE="mkdir -p plugins/n && printf 'n\n' > plugins/n/n.php && printf 'gitdir: %s/plugins/w/.git\0x\n' \"\$PWD\" > plugins/n/.git" \
     _sv163 gd3 'SUPERVISION_WHEN=after-change' '' ''
 _c163 "a nested .git file holding a NUL byte (git stops reading the path there, the shell would not): no record, owed" '[ ! -e "$G163_T/gd3/.apd/pipeline/adversarial-tree.done" ] && _owed163 gd3'
+# third automatic security review (47e8c90): git reads GIT_CONFIG_COUNT in base 10, the shell's arithmetic
+# would read a leading zero as octal and wrap past 2^63 — the forced core.fsmonitor=false then landed
+# under a key git never reads
+printf '#!/bin/bash\nif [ -e "%s" ]; then printf "apdtok\\0"; else printf "apdtok\\0/\\0"; fi\n' "$G163_T/oc.quiet" > "$G163_T/oc.fsmon"; chmod +x "$G163_T/oc.fsmon"
+G163_OCK=""; for G163_I in 0 1 2 3 4 5 6 7 8 9; do G163_OCK="$G163_OCK GIT_CONFIG_KEY_$G163_I=apd.k$G163_I GIT_CONFIG_VALUE_$G163_I=1"; done
+G163_PRE="git config core.fsmonitor '$G163_T/oc.fsmon' && git status --porcelain" G163_VENV="GIT_CONFIG_COUNT=010$G163_OCK" \
+    _sv163 oc1 'SUPERVISION_WHEN=after-change' '' "printf '// fix\n' >> src/b.php && touch '$G163_T/oc.quiet'"
+_c163 "a GIT_CONFIG_COUNT with a leading zero on the verifier (010: git reads ten entries, the shell would count from eight) and a core.fsmonitor hook answering nothing changed: the change is seen, owed (third security review)" '_owed163 oc1'
+rm -f "$G163_T/oc.quiet"
+G163_PRE="git config core.fsmonitor '$G163_T/oc.fsmon' && git status --porcelain" G163_VENV="GIT_CONFIG_COUNT=18446744073709551616 GIT_CONFIG_KEY_0=apd.k0 GIT_CONFIG_VALUE_0=1" \
+    _sv163 oc2 'SUPERVISION_WHEN=after-change' '' "printf '// fix\n' >> src/b.php && touch '$G163_T/oc.quiet'"
+_c163 "a GIT_CONFIG_COUNT past 2^64 on the verifier (git refuses it, the shell would wrap it to 0): nothing measured, owed (third security review)" '_owed163 oc2 && grep -q "the working tree could not be measured" "$G163_T/oc2.verifier.out"'
 G163_PRE="cp src/b.php '$G163_T/v1.orig' && git config filter.apdv.clean 'cat $G163_T/v1.orig' && printf 'src/b.php filter=apdv\n' > .git/info/attributes" \
     _sv163 v1 'SUPERVISION_WHEN=after-change' '' "printf 'EVIL\n' >> src/b.php"
 _c163 "a clean filter set up BEFORE the start that hands git the old content does not hide a builder's change: filters are off for the measurement (audit pass 2, V1)" '_owed163 v1'
