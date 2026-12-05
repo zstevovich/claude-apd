@@ -21378,6 +21378,28 @@ printf '#!/bin/sh\ntouch "%s"\ncat\n' "$G163_T/sec8.clean.ran" > "$G163_T/sec8.c
 G163_NESTED=1 G163_PRE="printf '* filter=apdq\n' > plugins/w/.gitattributes" G163_VENV="GIT_CONFIG_PARAMETERS=\"'filter.apdq.clean'='$G163_T/sec8.clean'\"" \
     _sv163 sec8 'SUPERVISION_WHEN=after-change' '' ''
 _c163 "… nor a filter given on the command line of the verifier (GIT_CONFIG_PARAMETERS): the nested measurement runs it nowhere (nothing changed: not owed)" '[ ! -e "$G163_T/sec8.clean.ran" ] && _free163 sec8'
+printf '#!/bin/sh\ntouch "%s"\ncat\n' "$G163_T/sec8d.clean.ran" > "$G163_T/sec8d.clean"; chmod +x "$G163_T/sec8d.clean"
+G163_S8D=$( cd "$G163_T/sec8" && GIT_CONFIG_PARAMETERS="'filter.apdq.clean'='$G163_T/sec8d.clean'" bash -c 'source "$0/bin/lib/verified-tree.sh"; _vt_nested "$1/plugins/w"' "$APD_PLUGIN_ROOT" "$G163_T/sec8" 2>/dev/null )
+_c163 "_vt_nested called on its own under a GIT_CONFIG_PARAMETERS filter: measures the nested repository and runs the filter nowhere (it drops the command-line configuration itself)" '[ -n "$G163_S8D" ] && [ ! -e "$G163_T/sec8d.clean.ran" ]'
+# second automatic security review (b0aea9c): what the verifier's environment and a nested .git file may still decide
+mkdir -p "$G163_T/pphome"
+G163_SENV="HOME=$G163_T/pphome XDG_CONFIG_HOME=$G163_T/pphome/.config" G163_VENV="HOME=$G163_T/pphome XDG_CONFIG_HOME=$G163_T/pphome/.config GIT_CONFIG_PARAMETERS=\"'core.fileMode'='false'\"" \
+    _sv163 pp1 'SUPERVISION_WHEN=after-change' '' 'chmod +x src/b.php'
+_c163 "core.fileMode=false given on the command line of the verifier (GIT_CONFIG_PARAMETERS — git ranks it above the settings forced for the measurement) does not hide a new exec bit: owed (security review)" '_owed163 pp1'
+G163_PRE="cp src/b.php '$G163_T/pp2.orig' && git config filter.apdv.clean 'cat $G163_T/pp2.orig' && printf 'src/b.php filter=apdv\n' > .git/info/attributes" \
+G163_SENV="HOME=$G163_T/pphome XDG_CONFIG_HOME=$G163_T/pphome/.config" G163_VENV="HOME=$G163_T/pphome XDG_CONFIG_HOME=$G163_T/pphome/.config GIT_CONFIG=/dev/null" \
+    _sv163 pp2 'SUPERVISION_WHEN=after-change' '' "printf 'EVIL\n' >> src/b.php"
+_c163 "GIT_CONFIG on the verifier (git config would read another file and find no filter to switch off) does not hide a change: owed, and for the working tree (security review)" \
+    '_owed163 pp2 && grep -q "the working tree changed after" "$G163_T/pp2.verifier.out"'
+G163_NESTED=1 G163_PRE="git init -q --separate-git-dir '$G163_T/gd1.git' plugins/c && printf 'c\n' > plugins/c/c.php && git -C plugins/c add c.php && git -C plugins/c -c user.name=g -c user.email=g@x -c commit.gpgsign=false commit -q -m c && printf 'gitdir: %s\r\n' '$G163_T/gd1.git' > plugins/c/.git" \
+    _sv163 gd1 'SUPERVISION_WHEN=after-change' '' "cp plugins/c/c.php '$G163_T/gd1.keep' && printf 'EVIL\n' >> plugins/c/c.php && git -C plugins/c add c.php && cp '$G163_T/gd1.keep' plugins/c/c.php"
+_c163 "a nested .git file ending in CR LF is read as git reads it: a change staged there, the file put back, is seen — owed (security review)" '_owed163 gd1'
+G163_NESTED=1 G163_PRE="git init -q --separate-git-dir '$G163_T/gd2a.git' plugins/c && printf 'c\n' > plugins/c/c.php && git -C plugins/c add c.php && git -C plugins/c -c user.name=g -c user.email=g@x -c commit.gpgsign=false commit -q -m c" \
+    _sv163 gd2 'SUPERVISION_WHEN=after-change' '' "cp -R '$G163_T/gd2a.git' '$G163_T/gd2b.git' && printf 'gitdir: %s\n' '$G163_T/gd2b.git' > plugins/c/.git"
+_c163 "… and the .git file is part of the record: pointed at another directory (a copy of the same repository) after the start, owed" '_owed163 gd2'
+G163_NESTED=1 G163_PRE="mkdir -p plugins/n && printf 'n\n' > plugins/n/n.php && printf 'gitdir: %s/plugins/w/.git\0x\n' \"\$PWD\" > plugins/n/.git" \
+    _sv163 gd3 'SUPERVISION_WHEN=after-change' '' ''
+_c163 "a nested .git file holding a NUL byte (git stops reading the path there, the shell would not): no record, owed" '[ ! -e "$G163_T/gd3/.apd/pipeline/adversarial-tree.done" ] && _owed163 gd3'
 G163_PRE="cp src/b.php '$G163_T/v1.orig' && git config filter.apdv.clean 'cat $G163_T/v1.orig' && printf 'src/b.php filter=apdv\n' > .git/info/attributes" \
     _sv163 v1 'SUPERVISION_WHEN=after-change' '' "printf 'EVIL\n' >> src/b.php"
 _c163 "a clean filter set up BEFORE the start that hands git the old content does not hide a builder's change: filters are off for the measurement (audit pass 2, V1)" '_owed163 v1'

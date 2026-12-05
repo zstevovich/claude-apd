@@ -157,7 +157,13 @@ _vt_index_tree() {
 # empty index (none of its stat data is trusted), records the nested
 # repository as a gitlink the way git records one (its HEAD), and reads the
 # nested index as data (`ls-files -s`); an index that is not a regular file is
-# not opened. Fails when any of it cannot be measured.
+# not opened. A .git file is read as git reads it (read_gitfile_gently: "gitdir: "
+# at the first byte, trailing CR and LF removed, a relative path taken from this
+# directory) — reading it another way measured another index than the one git
+# commits from (a CR LF ending hid a staged change; second security review) —
+# and its content is part of the record. Fails when any of it cannot be
+# measured, and for a .git file holding a NUL byte (git stops the path there,
+# the shell would not).
 _vt_nested() {
     local d="$1" tmp out
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/apd-vt.$$.XXXXXX" 2>/dev/null) || return 1
@@ -166,11 +172,17 @@ _vt_nested() {
         export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
         git init -q --template= "$tmp/w" >/dev/null 2>&1 || exit 1
         export GIT_DIR="$tmp/w/.git"
-        if [ -d "$d/.git" ]; then gi="$d/.git/index"
+        nl=$'\n' cr=$'\r'
+        if [ -d "$d/.git" ]; then gi="$d/.git/index"; raw=dir
         elif [ -f "$d/.git" ]; then
-            g=$(sed -n 's/^gitdir: //p' "$d/.git" 2>/dev/null | head -1); [ -n "$g" ] || exit 1
+            LC_ALL=C tr -d '\000' < "$d/.git" 2>/dev/null | cmp -s - "$d/.git" || exit 1
+            g=$(cat "$d/.git" 2>/dev/null; printf x); g=${g%x}
+            case "$g" in ("gitdir: "*) g=${g#gitdir: } ;; (*) exit 1 ;; esac
+            while :; do case "$g" in (*"$nl"|*"$cr") g=${g%?} ;; (*) break ;; esac; done
+            [ -n "$g" ] || exit 1
             case "$g" in (/*) ;; (*) g="$d/$g" ;; esac
             gi="$g/index"
+            raw=$(cksum < "$d/.git" 2>/dev/null) && [ -n "$raw" ] || exit 1
         else exit 1; fi
         if [ -e "$gi" ] && [ ! -f "$gi" ]; then exit 1; fi
         cd "$d" 2>/dev/null || exit 1
@@ -182,7 +194,7 @@ _vt_nested() {
         st=$(GIT_INDEX_FILE="$gi" git ls-files -s 2>/dev/null) || exit 1
         st=$(printf '%s' "$st" | git hash-object --stdin 2>/dev/null)
         [ -n "$hd" ] && [ -n "$st" ] || exit 1
-        printf '%s %s %s\n' "$hd" "$tree" "$st"
+        printf '%s %s %s %s\n' "$hd" "$tree" "$st" "$raw"
     )
     rm -rf "$tmp" 2>/dev/null
     [ -n "$out" ] || return 1
@@ -221,7 +233,11 @@ _vt_adv_rest() {
 # prefix on the command that runs the verifier cannot point the measurement at
 # another repository or index. Its configuration variables are KEPT — the
 # measurement reads what the user's git reads (dropping an exported
-# GIT_CONFIG_GLOBAL measured another file; audit pass 2, N1). The configuration
+# GIT_CONFIG_GLOBAL measured another file; audit pass 2, N1) — except two
+# (second security review): GIT_CONFIG_PARAMETERS, which git ranks above
+# GIT_CONFIG_COUNT, so a value there would beat the settings forced below; and
+# GIT_CONFIG, which sends `git config` to another file, so the list of filters
+# to switch off would come out empty. The configuration
 # itself is not part of the record: every setting found that changes what
 # `git add -A` sees is set below for the measurement, and nothing is measured
 # when the project is not inside the work tree git reports (core.worktree
@@ -240,6 +256,8 @@ _vt_adv_fingerprint() {
         unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
               GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CEILING_DIRECTORIES \
               GIT_NAMESPACE GIT_DISCOVERY_ACROSS_FILESYSTEM
+        unset GIT_CONFIG_PARAMETERS
+        unset GIT_CONFIG
         n=${GIT_CONFIG_COUNT:-0}; case "$n" in (''|*[!0-9]*) n=0 ;; esac
         set -- core.fsmonitor false core.fileMode true core.trustctime true core.checkStat default
         while IFS= read -r k; do
