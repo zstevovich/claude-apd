@@ -6,7 +6,8 @@
 #   pipeline-advance builder|reviewer|verifier
 #   pipeline-advance reset|status|stats|metrics|rollback
 #   pipeline-advance show [spec|plan|state|deferred]
-#   pipeline-advance spinoff-finding <id> "<reason>"  (defer accepted out-of-scope finding)
+#   pipeline-advance spinoff-finding <id> "<reason>" <severity> [cr|adv|sup]  (a finding not fixed in this run)
+#   pipeline-advance seed-drop <seed id> "<reason>"   (a seed that will not be done)
 #   pipeline-advance lesson "<rule>" "<source>"       (record a defect CLASS in .apd/lessons.md)
 #   pipeline-advance init "Description"  (first setup only)
 
@@ -94,6 +95,8 @@ source "$(dirname "$0")/../lib/telemetry.sh"
 source "$(dirname "$0")/../lib/process-census.sh"
 # which tree the verifier step verified (read by guard-git before a commit)
 source "$(dirname "$0")/../lib/verified-tree.sh"
+# v8.2.0 — the seed ledger (a spun-off finding from spinoff to close/drop; measurement only)
+source "$(dirname "$0")/../lib/seeds.sh"
 # _audit_info <reason> <detail> — one INFO line in guard-audit.log (SYNTHETIC under verify-apd)
 _audit_info() {
     local _t
@@ -1002,6 +1005,10 @@ case "$STEP" in
         shasum -a 256 "$PIPELINE_DIR/spec-card.md" | cut -d' ' -f1 > "$PIPELINE_DIR/.spec-hash"
         _dispatch_class_snapshot_write   # v7.1: the budget counts against the classes as signed, not as later edited
         _review_mode_write               # v8.1.0: REVIEW_ORDER / SUPERVISION_WHEN as signed, not as later edited
+        # v8.2.0: the seed ledger begins at the first step that holds the lock (legacy
+        # import); a **Closes:** id that is not an open seed gets a NOTE — advice only
+        _seeds_ensure >/dev/null 2>&1 || true
+        _seeds_spec_note
         # (v7.0 removed the max_defects snapshot — the field it guarded is gone,
         # and the spec-hash above still freezes the card against direct edits.)
         apd_spec_header "$ARG"
@@ -2097,6 +2104,9 @@ function _check() {
         _EV_END_STATUS=partial; [ -f "$PIPELINE_DIR/verifier.done" ] && _EV_END_STATUS=completed
         # Archive adversarial rationale before reset wipes it (state still intact here)
         archive_rationale
+        # v8.2.0 — seeds the signed card names in **Closes:**, closed when the run
+        # committed (spec card and verified-tree.done are still on disk here)
+        _seeds_reset_close
         # Auto-append to session-log before clearing flags
         if [ -f "$PIPELINE_DIR/spec.done" ]; then
             TASK_NAME=$(head -1 "$PIPELINE_DIR/spec.done" | cut -d'|' -f3 2>/dev/null)
@@ -2610,8 +2620,11 @@ EOF
                 else
                     echo "deferred-tasks.md: none — no findings spun off yet"
                     echo "  Record an accepted, out-of-scope finding with:"
-                    echo "    apd pipeline spinoff-finding <id> \"<why out of scope + the follow-up task>\""
+                    echo "    apd pipeline spinoff-finding <id> \"<why out of scope + the follow-up task>\" <severity> [cr|adv|sup]"
                 fi
+                ;;
+            seeds)
+                _seeds_show "$ARG2"
                 ;;
             lessons)
                 if [ -f "$PROJECT_DIR/.apd/lessons.md" ]; then
@@ -2626,10 +2639,11 @@ EOF
                 print_pipeline_state
                 ;;
             *)
-                echo "Usage: apd pipeline show [spec|plan|state|deferred]" >&2
+                echo "Usage: apd pipeline show [spec|plan|state|deferred|seeds [legacy]|lessons]" >&2
                 echo "  reviewed-files + adversarial appear as digests in 'state'" >&2
                 echo "  (raw generated state is not dumped — use 'state' for counts)" >&2
                 echo "  deferred = the spun-off follow-up task backlog" >&2
+                echo "  seeds    = the seed ledger: open / closed / dropped, prospective and legacy apart" >&2
                 exit 1
                 ;;
         esac
@@ -2686,12 +2700,25 @@ EOF
         # fixed the Minor and paid a full fresh review for it.
         FID="$ARG"
         FREASON="$ARG2"
-        if [ -z "$FID" ] || [ -z "$FREASON" ]; then
-            echo "BLOCKED: spinoff-finding needs a finding id AND a reason." >&2
+        # v8.2.0 — the severity the review gave, recorded AS GIVEN, and optionally
+        # the review it came from; both go to the seed ledger. Two scales are in
+        # use and are never mapped onto each other: critical|important|minor (the
+        # Claude Code reviewers, every adversarial pass, the supervisor) and
+        # critical|high|medium|low (the Codex code reviewer).
+        FSEV=$(printf '%s' "$ARG3" | tr '[:upper:]' '[:lower:]')
+        FSRC=$(printf '%s' "$ARG4" | tr '[:upper:]' '[:lower:]')
+        _SO_SEV_OK=1
+        case "$FSEV" in critical|important|minor|high|medium|low) ;; *) _SO_SEV_OK="" ;; esac
+        _SO_SRC_OK=1
+        case "$FSRC" in ''|cr|adv|sup) ;; *) _SO_SRC_OK="" ;; esac
+        if [ -z "$FID" ] || [ -z "$FREASON" ] || [ -z "$_SO_SEV_OK" ] || [ -z "$_SO_SRC_OK" ]; then
+            echo "BLOCKED: spinoff-finding needs a finding id, a reason AND the severity the review gave." >&2
+            [ -n "$FID" ] && [ -n "$FREASON" ] && [ -z "$_SO_SEV_OK" ] && echo "  Severity missing or not one of critical|important|minor (Codex code reviewer: critical|high|medium|low): '${ARG3}'" >&2
+            [ -z "$_SO_SRC_OK" ] && echo "  Source must be cr|adv|sup (or left out): '${ARG4}'" >&2
             echo "" >&2
-            echo "  Usage: apd pipeline spinoff-finding <id> \"<why deferred (out of scope, or a Minor) + the follow-up task>\"" >&2
+            echo "  Usage: apd pipeline spinoff-finding <id> \"<why deferred (out of scope, or a Minor) + the follow-up task>\" <severity> [cr|adv|sup]" >&2
             echo "  Example: apd pipeline spinoff-finding 5 \\" >&2
-            echo "    \"lost-update on update/remove; out of scope (spec = clamp + add-lock), needs own spec + red-green concurrency test\"" >&2
+            echo "    \"lost-update on update/remove; out of scope (spec = clamp + add-lock), needs own spec + red-green concurrency test\" important adv" >&2
             echo "" >&2
             echo "  Use this for an ACCEPTED, genuinely out-of-scope finding — NOT a dismissal." >&2
             exit 1
@@ -2721,11 +2748,36 @@ EOF
         FREASON_CLEAN="${FREASON_CLEAN//$'\r'/ }"
         ADV_LINE=$(grep '^ADVERSARIAL:' "$PIPELINE_DIR/.adversarial-summary" 2>/dev/null | head -1)
         SUP_LINE=$(grep '^SUPERVISION:' "$PIPELINE_DIR/.supervision-summary" 2>/dev/null | head -1)
+        if [ -z "$FSRC" ]; then
+            if [ -n "$SO_REVIEW_ONLY" ]; then FSRC=cr; else FSRC=unknown; fi
+        fi
+        # `critical` belongs to both scales: the Codex code reviewer's when the run
+        # is Codex and the finding came from the code review, the other scale when
+        # it came from an adversarial or supervision pass or the run is not Codex,
+        # and not known when a Codex caller did not say which review
+        case "$FSEV" in
+            important|minor) FSCALE=cim ;;
+            high|medium|low) FSCALE=chml ;;
+            critical)
+                if [ "${APD_RUNTIME:-}" != codex ]; then FSCALE=cim
+                else case "$FSRC" in cr) FSCALE=chml ;; adv|sup) FSCALE=cim ;; *) FSCALE=unknown ;; esac
+                fi ;;
+        esac
+        # v8.2.0 — the ledger first, then the prose: a kill between the two leaves a
+        # seed with its reason in the ledger, never two seeds with one id. A ledger
+        # that cannot be written does not stop the disposition (measurement only).
+        SEED_ID=$(_seeds_open "$FSEV" "$FSCALE" "$FSRC" "$FID" "$SRC_TASK" "$FREASON_CLEAN" 2>/dev/null) || SEED_ID=""
+        if [ -z "$SEED_ID" ]; then
+            echo "WARN: seed ledger cannot be written ($(_seeds_file)) — the finding is recorded in deferred-tasks.md without a seed id" >&2
+            _audit_info seed-ledger-unavailable "task=$SRC_TASK id=$FID"
+        fi
         {
             echo ""
             echo "<!-- ============================================================ -->"
-            echo "## [$(date +%Y-%m-%d)] Spinoff from \"$SRC_TASK\" — finding #$FID"
+            echo "## [$(date +%Y-%m-%d)] ${SEED_ID:+$SEED_ID }Spinoff from \"$SRC_TASK\" — finding #$FID"
+            [ -n "$SEED_ID" ] && echo "**Seed id:** $SEED_ID"
             echo "**Status:** deferred (accepted, not fixed in this run)"
+            echo "**Severity:** $FSEV (scale $FSCALE)"
             echo "**Source task:** $SRC_TASK"
             [ -n "$SO_REVIEW_ONLY" ] && echo "**Source:** code review (closed; no adversarial or supervision pass on record yet)"
             echo "**Source adversarial:** ${ADV_LINE:-n/a}"
@@ -2735,15 +2787,48 @@ EOF
             echo "**Next step:** open as its own APD task — full spec (R-criteria) + fresh adversarial + red-green test BEFORE fix."
         } >> "$DEFER_FILE"
         # Per-run marker so `apd pipeline show state` notes a spinoff happened.
-        echo "$(date +"%Y-%m-%d %H:%M:%S")|#${FID}|${SRC_TASK}" >> "$PIPELINE_DIR/.deferred-findings"
+        echo "$(date +"%Y-%m-%d %H:%M:%S")|#${FID}|${SRC_TASK}|${SEED_ID:-no-seed-id}" >> "$PIPELINE_DIR/.deferred-findings"
         # Loud, auditable — a real disposition, not a bypass.
         if [ "${APD_AUDIT_SYNTHETIC:-}" = "1" ]; then _st=SYNTHETIC; else _st=INFO; fi
-        echo "$(date +"%Y-%m-%d %H:%M:%S")|${_st}|orchestrator|finding-spinoff|task=$SRC_TASK id=$FID" >> "$MEMORY_DIR/guard-audit.log"
+        echo "$(date +"%Y-%m-%d %H:%M:%S")|${_st}|orchestrator|finding-spinoff|task=$SRC_TASK id=$FID seed=${SEED_ID:-none} sev=$FSEV" >> "$MEMORY_DIR/guard-audit.log"
         echo ""
-        echo "  Recorded finding #$FID as a deferred task seed → $DEFER_FILE"
+        echo "  Recorded finding #$FID as a deferred task seed${SEED_ID:+ $SEED_ID} → $DEFER_FILE"
+        [ -n "$SEED_ID" ] && echo "  The run that fixes it names it on its spec card: **Closes:** $SEED_ID"
         echo "  It will NOT be crammed into this run. Continue the current pipeline in scope;"
         echo "  open the spinoff as its own task (spec + fresh adversarial + red-green) next."
         echo "  Backlog: apd pipeline show deferred"
+        ;;
+
+    seed-drop)
+        # v8.2.0 — a seed that will not be done (a duplicate, overtaken, decided
+        # against): recorded as `drop` with the reason, apart from a close by a
+        # commit, so the stock that shrank by a fix and the stock that shrank by a
+        # decision are never one number. Records only; decides nothing.
+        SD_ID=$(_seeds_norm "$ARG")
+        SD_WHY="$ARG2"
+        if [ -z "$SD_ID" ] || [ -z "$SD_WHY" ]; then
+            echo "BLOCKED: seed-drop needs a seed id AND a reason." >&2
+            echo "" >&2
+            echo "  Usage: apd pipeline seed-drop <seed id> \"<why it will not be done — e.g. duplicate of S-0412>\"" >&2
+            echo "  The ids: apd pipeline show seeds (legacy ones: apd pipeline show seeds legacy)" >&2
+            exit 1
+        fi
+        if ! _seeds_ensure; then
+            echo "BLOCKED: the seed ledger cannot be written: $(_seeds_file)" >&2
+            exit 1
+        fi
+        SD_ST=$(_seeds_state "$SD_ID")
+        case "$SD_ST" in
+            legacy|open) ;;
+            "") echo "BLOCKED: no seed $SD_ID in the ledger (apd pipeline show seeds)." >&2; exit 1 ;;
+            *)  echo "BLOCKED: seed $SD_ID is already $SD_ST." >&2; exit 1 ;;
+        esac
+        if ! _seeds_append "$(_seeds_line drop "$SD_ID" "run=$(_seeds_run)" "$(_seeds_task)" "$SD_WHY")"; then
+            echo "BLOCKED: the seed ledger cannot be written: $(_seeds_file)" >&2
+            exit 1
+        fi
+        _audit_info seed-drop "id=$SD_ID was=$SD_ST"
+        echo "  Recorded: $SD_ID dropped ($SD_ST before) — $(_seeds_file)"
         ;;
 
     escape)
@@ -3152,7 +3237,8 @@ EOF
         echo "  pipeline-advance show [spec|plan|state|deferred]  # read-only state inspection" >&2
         echo "  pipeline-advance review-delta [agent-id]          # what changed since a code reviewer looked (APD_REVIEW_RESUME)" >&2
         echo "  pipeline-advance reconstruct-agents       # rebuild .agents from CC transcripts (hook-failure recovery)" >&2
-        echo "  pipeline-advance spinoff-finding <id> \"<reason>\"  # defer an accepted out-of-scope finding to a follow-up task" >&2
+        echo "  pipeline-advance spinoff-finding <id> \"<reason>\" <severity> [cr|adv|sup]  # a finding not fixed in this run → a seed" >&2
+        echo "  pipeline-advance seed-drop <seed id> \"<reason>\"  # a seed that will not be done" >&2
         echo "  pipeline-advance escape <file>[:<line>] \"<what>\" [found-by]  # a defect an earlier run delivered" >&2
         echo "  pipeline-advance rollback" >&2
         echo "  pipeline-advance init \"Description\"     # First setup only" >&2

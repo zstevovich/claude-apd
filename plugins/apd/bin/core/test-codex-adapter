@@ -10272,7 +10272,7 @@ _so_run() { APD_PROJECT_DIR="$SO_P" bash "$SO_ADVANCE" "$@" 2>&1; }
 SO_SPEC_HASH_BEFORE=$(shasum -a 256 "$SO_P/.apd/pipeline/spec-card.md" | cut -d' ' -f1)
 
 # Live F: spinoff-finding <id> <reason> → exit 0, seed + marker + INFO audit.
-_so_run spinoff-finding 5 "lost-update on update/remove; out of scope (spec=clamp), needs own spec + red-green test" >/dev/null
+_so_run spinoff-finding 5 "lost-update on update/remove; out of scope (spec=clamp), needs own spec + red-green test" important adv >/dev/null
 SO_RC=$?
 if [ "$SO_RC" = "0" ] \
    && grep -q 'finding #5' "$SO_P/.claude/memory/deferred-tasks.md" 2>/dev/null \
@@ -10307,7 +10307,7 @@ _so_run spinoff-finding 6 >/dev/null; SO_RC=$?
 
 # Live J: no adversarial on record → BLOCK exit 1 (nothing to spin off).
 rm -f "$SO_P/.apd/pipeline/.adversarial-summary" "$SO_P/.apd/pipeline/.adversarial-rationale.md"
-_so_run spinoff-finding 7 "reason text long enough to pass the arg check here" >/dev/null; SO_RC=$?
+_so_run spinoff-finding 7 "reason text long enough to pass the arg check here" minor >/dev/null; SO_RC=$?
 [ "$SO_RC" = "1" ] && { pass "spinoff-finding before adversarial → BLOCK exit 1"; PASSES=$((PASSES + 1)); } || { fail "pre-adversarial exit $SO_RC (want 1)"; FAILS=$((FAILS + 1)); }
 
 rm -rf "$SO_P"
@@ -12300,7 +12300,7 @@ mkdir -p "$_PC_E/.apd/pipeline" "$_PC_E/.claude"   # deliberately no memory dir
 echo "PROJECT_NAME=pc" > "$_PC_E/.apd/config"
 echo "ADVERSARIAL:1:1:0" > "$_PC_E/.apd/pipeline/.adversarial-summary"
 _pc_blocks "spinoff-finding with no memory dir BLOCKS" "$_PC_E" \
-    "BLOCKED: no memory dir resolved" spinoff-finding 1 "out of scope, follow up"
+    "BLOCKED: no memory dir resolved" spinoff-finding 1 "out of scope, follow up" minor
 rm -rf "$_PC_E"
 
 # --- init is first-setup only ----------------------------------------------
@@ -20913,14 +20913,14 @@ printf '%s|%s|Kupci klijenta\n' "$(date +%s)" "$(date +'%Y-%m-%d %H:%M:%S')" > "
 _r161_run() { APD_PROJECT_DIR="$R161_P" bash "$R161_ADV" "$@" 2>&1; }
 
 # Nothing on record → refused, and the refusal names the code review.
-R161_OUT=$(_r161_run spinoff-finding 1 "maxlength counts CRLF as one; align with the factory"); R161_RC=$?
+R161_OUT=$(_r161_run spinoff-finding 1 "maxlength counts CRLF as one; align with the factory" minor); R161_RC=$?
 _rc=1; [ "$R161_RC" = "1" ] && echo "$R161_OUT" | grep -q 'the code review is not closed' \
   && [ ! -f "$R161_P/.claude/memory/deferred-tasks.md" ] && _rc=0
 _r161 "spinoff-finding with no review on record → exit 1, names the open code review, writes nothing" $_rc
 
 # A closed code review alone → recorded, labelled as a code-review finding.
 : > "$R161_P/.apd/pipeline/reviewer.done"
-_r161_run spinoff-finding 2 "maxlength counts CRLF as one; align with the factory" >/dev/null; R161_RC=$?
+_r161_run spinoff-finding 2 "maxlength counts CRLF as one; align with the factory" minor >/dev/null; R161_RC=$?
 R161_DEF="$R161_P/.claude/memory/deferred-tasks.md"
 _rc=1; [ "$R161_RC" = "0" ] && grep -q 'finding #2' "$R161_DEF" 2>/dev/null \
   && grep -qF '**Source:** code review (closed; no adversarial or supervision pass on record yet)' "$R161_DEF" \
@@ -20930,7 +20930,7 @@ _r161 "spinoff-finding after a closed code review → exit 0, entry says Source:
 
 # With an adversarial pass on record the entry names that pass, not the code review.
 echo "ADVERSARIAL:3:1:2" > "$R161_P/.apd/pipeline/.adversarial-summary"
-_r161_run spinoff-finding 3 "unicode whitespace in the search term; follow-up task" >/dev/null; R161_RC=$?
+_r161_run spinoff-finding 3 "unicode whitespace in the search term; follow-up task" minor adv >/dev/null; R161_RC=$?
 R161_E3=$(awk '/finding #3$/{on=1} on' "$R161_DEF")
 _rc=1; [ "$R161_RC" = "0" ] && echo "$R161_E3" | grep -qF '**Source adversarial:** ADVERSARIAL:3:1:2' \
   && ! echo "$R161_E3" | grep -q '^\*\*Source:\*\* code review' \
@@ -21627,6 +21627,458 @@ _c163 "SPEC names the switches, the escape log and §163" \
 _c163 "pipeline-advance and track-agent parse under bash and /bin/bash" \
     'G163_R=0; for G163_SH in bash /bin/bash; do for G163_FN in core/pipeline-advance core/track-agent; do "$G163_SH" -n "$APD_PLUGIN_ROOT/bin/$G163_FN" 2>/dev/null || G163_R=1; done; done; [ "$G163_R" = 0 ]'
 rm -rf "$G163_T"
+
+# ═══════════════════════════════════════════════════════════════════
+# 164. Seed ledger (v8.2.0)
+#   A spun-off finding was a block of prose in deferred-tasks.md: no stable
+#   id, no run, no severity, and nothing could close it — the stock of known,
+#   unfixed findings grew and nobody could count it (efiskalizacija on
+#   2026-12-07: 588 entries, 14 closed by hand in prose, the last on
+#   2026-11-13). seeds.log records each seed from its spinoff to a close (a
+#   committed run whose signed card names it in **Closes:**) or a drop, with
+#   the run, the severity as given and its scale, and the APD version. The
+#   legacy entries are imported once and kept apart. Measurement only: the one
+#   new refusal is a spinoff without the severity the review gave.
+# ═══════════════════════════════════════════════════════════════════
+section "164. Seed ledger — a spun-off finding from its spinoff to a close or a drop (v8.2.0)"
+
+G164_T="$(mktemp -d -t apd-g164.XXXXXX)"; G164_T=$(cd "$G164_T" && pwd -P)
+G164_PA="$APD_PLUGIN_ROOT/bin/core/pipeline-advance"
+G164_PC="$APD_PLUGIN_ROOT/bin/core/pipeline-post-commit"
+G164_V=$(tr -d '[:space:]' < "$APD_PLUGIN_ROOT/VERSION")
+G164_RUN=1796000000
+_c164() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+_pa164() { local d="$1"; shift; ( cd "$d" && APD_PROJECT_DIR="$d" bash "$G164_PA" "$@" ); }
+_cdx164() { local d="$1"; shift; ( cd "$d" && APD_RUNTIME=codex APD_PROJECT_DIR="$d" bash "$G164_PA" "$@" ); }
+_git164() { git -C "$1" -c user.name=g164 -c user.email=g164@x -c commit.gpgsign=false "${@:2}"; }
+_log164() { cat "$1/.claude/memory/seeds.log" 2>/dev/null; }
+_ev164() { _log164 "$1" | awk -F'|' -v e="$2" '$3 == e'; }
+_n164() { _ev164 "$1" "$2" | grep -c . | tr -d ' '; }
+_st164() { ( cd "$1" && MEMORY_DIR="$1/.claude/memory" bash -c 'source "$0/bin/lib/seeds.sh"; _seeds_state "$1"' "$APD_PLUGIN_ROOT" "$2" ); }
+# _mk164 <name> — a project in a run whose code review is closed
+_mk164() {
+    local d="$G164_T/$1"
+    mkdir -p "$d/.apd/pipeline" "$d/.claude/memory"
+    printf 'PROJECT_NAME=g164\n' > "$d/.apd/config"
+    printf '## Task\n**Acceptance criteria:**\n- R1: x\n' > "$d/.apd/pipeline/spec-card.md"
+    printf '%s|%s|Task 164\n' "$G164_RUN" "2026-12-07 10:00:00" > "$d/.apd/pipeline/spec.done"
+    : > "$d/.apd/pipeline/reviewer.done"
+    printf '%s' "$d"
+}
+# _arm164 <dir> <Closes line or ""> — a run past the verifier: card signed, the verified HEAD recorded
+_arm164() {
+    local d="$1"
+    mkdir -p "$d/.apd/pipeline"
+    printf '## Task\n**Acceptance criteria:**\n- R1: x\n%s\n' "$2" > "$d/.apd/pipeline/spec-card.md"
+    shasum -a 256 "$d/.apd/pipeline/spec-card.md" | cut -d' ' -f1 > "$d/.apd/pipeline/.spec-hash"
+    printf '%s|%s|Task 164\n' "$G164_RUN" "2026-12-07 10:00:00" > "$d/.apd/pipeline/spec.done"
+    : > "$d/.apd/pipeline/reviewer.done"; : > "$d/.apd/pipeline/verifier.done"
+    printf '%s|%s|%s.%s|s1\n' "$G164_RUN" "2026-12-07 11:00:00" "$(git -C "$d" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || echo unborn)" 4b825dc642cb6eb9a060e54bf8d69288fbee4904 > "$d/.apd/pipeline/verified-tree.done"
+}
+_commit164() { printf '%s\n' "$2" >> "$1/a.txt"; _git164 "$1" add a.txt; _git164 "$1" commit -q -m "$2"; }
+
+# ---- 1. spinoff-finding: the severity, the ledger, the prose
+G164_A=$(_mk164 a)
+G164_OUT=$(_pa164 "$G164_A" spinoff-finding 1 "maxlength counts CRLF as one; follow-up task" 2>&1); G164_RC=$?
+_c164 "spinoff-finding without a severity: exit 1, the refusal names the severity, nothing is written" \
+    '[ "$G164_RC" = 1 ] && echo "$G164_OUT" | grep -q "Severity missing" && [ ! -e "$G164_A/.claude/memory/seeds.log" ] && [ ! -e "$G164_A/.claude/memory/deferred-tasks.md" ]'
+G164_OUT=$(_pa164 "$G164_A" spinoff-finding 1 "reason" blocker 2>&1); G164_RC=$?
+_c164 "spinoff-finding with a severity outside both scales (blocker): exit 1, nothing is written" \
+    '[ "$G164_RC" = 1 ] && echo "$G164_OUT" | grep -q "Severity missing or not one of" && [ ! -e "$G164_A/.claude/memory/seeds.log" ] && [ ! -e "$G164_A/.claude/memory/deferred-tasks.md" ]'
+G164_OUT=$(_pa164 "$G164_A" spinoff-finding 1 "reason" minor qa 2>&1); G164_RC=$?
+_c164 "spinoff-finding with a source other than cr|adv|sup: exit 1, the refusal names the source, nothing is written" \
+    '[ "$G164_RC" = 1 ] && echo "$G164_OUT" | grep -q "Source must be cr|adv|sup" && [ ! -e "$G164_A/.claude/memory/seeds.log" ]'
+G164_OUT=$(_pa164 "$G164_A" spinoff-finding CR-1 "maxlength counts CRLF as one; follow-up task" minor adv 2>&1); G164_RC=$?
+_c164 "spinoff-finding <id> <reason> minor adv: exit 0; the ledger begins (start, legacy=0) and records open S-0001 with the APD version, run, severity, scale, source and finding id" \
+    '[ "$G164_RC" = 0 ] && [ "$(_n164 "$G164_A" start)" = 1 ] && _ev164 "$G164_A" start | grep -q "|v1|start|-|apd=$G164_V legacy=0|-|$" && [ "$(_n164 "$G164_A" open)" = 1 ] && _ev164 "$G164_A" open | grep -qF "|v1|open|S-0001|apd=$G164_V run=$G164_RUN sev=minor scale=cim src=adv fid=CR-1|Task 164|maxlength counts CRLF as one; follow-up task"'
+G164_D="$G164_A/.claude/memory/deferred-tasks.md"
+_c164 "the prose names the seed in its heading and in a Seed id line, gives the severity with its scale; the run marker and the INFO line name the seed; the command prints the id and how to close it" \
+    'grep -qF "S-0001 Spinoff from \"Task 164\" — finding #CR-1" "$G164_D" && grep -qxF "**Seed id:** S-0001" "$G164_D" && grep -qxF "**Severity:** minor (scale cim)" "$G164_D" && grep -q "|#CR-1|Task 164|S-0001$" "$G164_A/.apd/pipeline/.deferred-findings" && grep -q "finding-spinoff|task=Task 164 id=CR-1 seed=S-0001 sev=minor$" "$G164_A/.claude/memory/guard-audit.log" && echo "$G164_OUT" | grep -qF "**Closes:** S-0001"'
+_pa164 "$G164_A" spinoff-finding 2 "second one" IMPORTANT >/dev/null 2>&1
+_pa164 "$G164_A" spinoff-finding 3 "third one" high cr >/dev/null 2>&1
+_c164 "ids follow one another; the severity is recorded in lower case as given; high belongs to the critical/high/medium/low scale; with only the code review on record the source is cr" \
+    '_ev164 "$G164_A" open | grep -qF "|open|S-0002|apd=$G164_V run=$G164_RUN sev=important scale=cim src=cr fid=2|" && _ev164 "$G164_A" open | grep -qF "|open|S-0003|apd=$G164_V run=$G164_RUN sev=high scale=chml src=cr fid=3|"'
+_pa164 "$G164_A" spinoff-finding 4 "$(printf 'a | b\nc')" minor >/dev/null 2>&1
+_c164 "a reason holding the field separator and a new line stays one ledger line of seven fields" \
+    '[ "$(_log164 "$G164_A" | grep -c "|S-0004|")" = 1 ] && _log164 "$G164_A" | grep "|S-0004|" | awk -F"|" "NF != 7 { b = 1 } END { exit b }" && _ev164 "$G164_A" open | grep -q "|S-0004|.*|a / b c$"'
+G164_LONG=$(printf 'x%.0s' $(seq 1 600))
+_pa164 "$G164_A" spinoff-finding "CR 9|b" "$G164_LONG" minor >/dev/null 2>&1
+_c164 "a finding id with a space and a bar is one word of the fields (fid=CR_9/b); a reason is kept to 500 characters in the ledger" \
+    '_ev164 "$G164_A" open | grep -q "|S-0005|.* fid=CR_9/b|Task 164|" && [ "$(_ev164 "$G164_A" open | grep "|S-0005|" | cut -d"|" -f7 | tr -d "\n" | wc -c | tr -d " ")" = 500 ]'
+
+G164_C=$(_mk164 c); echo "ADVERSARIAL:3:1:2" > "$G164_C/.apd/pipeline/.adversarial-summary"
+_pa164 "$G164_C" spinoff-finding 1 "x" critical >/dev/null 2>&1
+_cdx164 "$G164_C" spinoff-finding 2 "x" critical cr >/dev/null 2>&1
+_cdx164 "$G164_C" spinoff-finding 3 "x" critical adv >/dev/null 2>&1
+_cdx164 "$G164_C" spinoff-finding 4 "x" critical >/dev/null 2>&1
+_cdx164 "$G164_C" spinoff-finding 5 "x" Medium cr >/dev/null 2>&1
+_c164 "critical belongs to both scales: critical/important/minor under Claude Code; under Codex critical/high/medium/low from the code review, critical/important/minor from the adversarial pass, unknown when no review is named — never mapped onto each other" \
+    'G164_O=$(_ev164 "$G164_C" open); echo "$G164_O" | grep -q "|S-0001|.* sev=critical scale=cim src=unknown " && echo "$G164_O" | grep -q "|S-0002|.* sev=critical scale=chml src=cr " && echo "$G164_O" | grep -q "|S-0003|.* sev=critical scale=cim src=adv " && echo "$G164_O" | grep -q "|S-0004|.* sev=critical scale=unknown src=unknown " && echo "$G164_O" | grep -q "|S-0005|.* sev=medium scale=chml src=cr "'
+
+G164_K=$(_mk164 k); printf 'victim\n' > "$G164_T/victim1"; ln -s "$G164_T/victim1" "$G164_K/.claude/memory/seeds.log"
+G164_OUT=$(_pa164 "$G164_K" spinoff-finding 1 "x" minor 2>&1); G164_RC=$?
+_c164 "a ledger that is a link is never written through: the spinoff still records its prose (exit 0, no seed id), warns and logs seed-ledger-unavailable; the link's target is untouched" \
+    '[ "$G164_RC" = 0 ] && [ "$(cat "$G164_T/victim1")" = victim ] && grep -q "^## \[[0-9-]*\] Spinoff from \"Task 164\" — finding #1$" "$G164_K/.claude/memory/deferred-tasks.md" && ! grep -q "Seed id" "$G164_K/.claude/memory/deferred-tasks.md" && echo "$G164_OUT" | grep -q "WARN: seed ledger cannot be written" && grep -q "seed-ledger-unavailable|task=Task 164 id=1$" "$G164_K/.claude/memory/guard-audit.log"'
+
+G164_Q=$(_mk164 q)
+for G164_I in 1 2 3 4 5 6; do ( _pa164 "$G164_Q" spinoff-finding "$G164_I" "x" minor >/dev/null 2>&1 ) & done; wait
+_c164 "spinoffs started together never share an id: the pipeline lock serialises them, a refused one writes nothing, the ledger begins once" \
+    '[ "$(_ev164 "$G164_Q" open | cut -d"|" -f4 | sort | uniq -d | grep -c .)" = 0 ] && [ "$(_n164 "$G164_Q" open)" -ge 1 ] && [ "$(_n164 "$G164_Q" open)" = "$(grep -c "^## " "$G164_Q/.claude/memory/deferred-tasks.md")" ] && [ "$(_n164 "$G164_Q" start)" = 1 ]'
+
+# ---- 2. the ledger begins: legacy import, kept apart, never half-written
+G164_L=$(_mk164 l)
+printf '\n<!-- x -->\n## [2026-07-08] Spinoff from "old" — finding #1\n**Status:** deferred (accepted, out of current spec scope)\n**Seed:** a\n\n## [2026-10-06] Hand note | with a bar\r\nno status here\n## Undated heading\n**Status:** deferred\n**Status:** ZATVORENO 2026-11-13 — commit 3cad23f\n' > "$G164_L/.claude/memory/deferred-tasks.md"
+G164_SHA=$(shasum -a 256 < "$G164_L/.claude/memory/deferred-tasks.md" | cut -d' ' -f1)
+G164_SZ=$(wc -c < "$G164_L/.claude/memory/deferred-tasks.md" | tr -d ' ')
+_pa164 "$G164_L" spinoff-finding 9 "new one" minor >/dev/null 2>&1
+_c164 "legacy import: start legacy=3, then the three ## entries as S-0001..S-0003 in file order with their line, date (or none), sev=none and the last Status text as written; the new seed is S-0004" \
+    'G164_O=$(_log164 "$G164_L"); [ "$(echo "$G164_O" | sed -n 1p | cut -d"|" -f3-)" = "start|-|apd=$G164_V legacy=3|-|" ] && echo "$G164_O" | sed -n 2p | grep -qF "|legacy|S-0001|apd=$G164_V line=3 date=2026-07-08 sev=none|[2026-07-08] Spinoff from \"old\" — finding #1|deferred (accepted, out of current spec scope)" && echo "$G164_O" | sed -n 3p | grep -qF "|legacy|S-0002|apd=$G164_V line=7 date=2026-10-06 sev=none|[2026-10-06] Hand note / with a bar |" && echo "$G164_O" | sed -n 4p | grep -qF "|legacy|S-0003|apd=$G164_V line=9 date=none sev=none|Undated heading|ZATVORENO 2026-11-13 — commit 3cad23f" && echo "$G164_O" | sed -n 5p | grep -qF "|open|S-0004|"'
+_c164 "the import reads deferred-tasks.md and never rewrites it: the part it held is byte for byte what it was" \
+    '[ "$(head -c "$G164_SZ" "$G164_L/.claude/memory/deferred-tasks.md" | shasum -a 256 | cut -d" " -f1)" = "$G164_SHA" ]'
+_pa164 "$G164_L" spinoff-finding 10 "another" minor >/dev/null 2>&1
+_c164 "the import runs once: a later spinoff adds an open seed and no second start or legacy block" \
+    '[ "$(_n164 "$G164_L" start)" = 1 ] && [ "$(_n164 "$G164_L" legacy)" = 3 ] && _ev164 "$G164_L" open | grep -q "|S-0005|"'
+
+G164_I=$(_mk164 i); printf '## [2026-07-08] a\n**Status:** x\n' > "$G164_I/.claude/memory/deferred-tasks.md"
+G164_OUT=$( cd "$G164_I" && MEMORY_DIR="$G164_I/.claude/memory" APD_VERSION=t bash -c 'source "$0/bin/lib/seeds.sh"; awk() { printf "%s\n" "2026-12-07 10:00:00|v1|start|-|apd=t legacy=1|-|"; return 1; }; _seeds_ensure; echo "rc=$?"' "$APD_PLUGIN_ROOT" 2>&1 )
+_c164 "an import that dies part way leaves no ledger and no import file: a ledger is never half-written" \
+    '[ "$G164_OUT" = "rc=1" ] && [ ! -e "$G164_I/.claude/memory/seeds.log" ] && [ ! -e "$G164_I/.claude/memory/.seeds.log.import" ]'
+printf 'garbage|half\n' > "$G164_I/.claude/memory/.seeds.log.import"
+_pa164 "$G164_I" spinoff-finding 1 "x" minor >/dev/null 2>&1
+_c164 "the file a killed import left is written again: the ledger begins whole (start, the legacy entry, the new seed), the leftover is gone, none of its content reached the ledger" \
+    '[ "$(_n164 "$G164_I" start)" = 1 ] && [ "$(_n164 "$G164_I" legacy)" = 1 ] && _ev164 "$G164_I" open | grep -q "|S-0002|" && [ ! -e "$G164_I/.claude/memory/.seeds.log.import" ] && ! grep -q garbage "$G164_I/.claude/memory/seeds.log"'
+G164_J=$(_mk164 j); printf 'victim\n' > "$G164_T/victim2"; ln -s "$G164_T/victim2" "$G164_J/.claude/memory/.seeds.log.import"
+_pa164 "$G164_J" spinoff-finding 1 "x" minor >/dev/null 2>&1
+_c164 "a link put where the import file goes is not written through: its target is untouched and the ledger begins" \
+    '[ "$(cat "$G164_T/victim2")" = victim ] && [ -f "$G164_J/.claude/memory/seeds.log" ] && [ ! -L "$G164_J/.claude/memory/seeds.log" ] && _ev164 "$G164_J" open | grep -q "|S-0001|"'
+
+G164_P=$(_mk164 p)
+_pa164 "$G164_P" spinoff-finding 1 "x" minor >/dev/null 2>&1
+printf '2026-12-07 10:00:00|v1|open|S-0007|apd=x run=1 sev=minor scale=cim src=cr fid=7|t|cut short' >> "$G164_P/.claude/memory/seeds.log"
+_pa164 "$G164_P" spinoff-finding 2 "x" minor >/dev/null 2>&1
+_c164 "a last line a killed write left without its end is ended before the next event: both read back, and the next id is one past it" \
+    '_ev164 "$G164_P" open | grep -q "|S-0007|.*|cut short$" && _ev164 "$G164_P" open | grep -q "|S-0008|" && [ "$(_n164 "$G164_P" open)" = 3 ]'
+printf '2026-12-07 10:00:00|v1|open|S-0009|apd=x run=1 se' >> "$G164_P/.claude/memory/seeds.log"
+_pa164 "$G164_P" spinoff-finding 3 "x" minor >/dev/null 2>&1
+_c164 "a line cut before all its fields were written is skipped by every reader: its id is given again, to a whole line of its own" \
+    '_log164 "$G164_P" | tail -1 | grep -q "|v1|open|S-0009|apd=$G164_V run=" && [ "$(_ev164 "$G164_P" open | awk -F"|" "NF == 7" | grep -c .)" = 4 ] && grep -qx "2026-12-07 10:00:00|v1|open|S-0009|apd=x run=1 se" "$G164_P/.claude/memory/seeds.log"'
+
+printf 'cut\0\0' >> "$G164_P/.claude/memory/seeds.log"
+_pa164 "$G164_P" spinoff-finding 4 "after the nul" minor >/dev/null 2>&1; _pa164 "$G164_P" spinoff-finding 5 "next" minor >/dev/null 2>&1
+_c164 "a ledger that ends in NUL bytes (a crash) is ended before the next event: the next two seeds are S-0010 and S-0011, each on a line of its own" \
+    '_ev164 "$G164_P" open | grep -q "|S-0010|apd=$G164_V .*|after the nul$" && _ev164 "$G164_P" open | grep -q "|S-0011|apd=$G164_V .*|next$" && [ "$(_ev164 "$G164_P" open | grep -c "|S-0010|")" = 1 ]'
+G164_WO=$(_mk164 wo); _pa164 "$G164_WO" spinoff-finding 1 "x" minor >/dev/null 2>&1; _pa164 "$G164_WO" spinoff-finding 2 "y" minor >/dev/null 2>&1
+chmod 200 "$G164_WO/.claude/memory/seeds.log"
+if [ -r "$G164_WO/.claude/memory/seeds.log" ]; then
+    _c164 "a ledger that can be written but not read (not measurable here: the user reads any file)" 'true'
+else
+    G164_OUT=$(_pa164 "$G164_WO" spinoff-finding 3 "z" minor 2>&1); G164_RC=$?
+    chmod 600 "$G164_WO/.claude/memory/seeds.log"
+    _c164 "a ledger that can be written but not read is not written (the next id would be counted from nothing): the spinoff warns, records its prose, no second S-0001" \
+        '[ "$G164_RC" = 0 ] && echo "$G164_OUT" | grep -q "WARN: seed ledger cannot be written" && [ "$(_n164 "$G164_WO" open)" = 2 ] && [ "$(grep -c "S-0001 Spinoff" "$G164_WO/.claude/memory/deferred-tasks.md")" = 1 ]'
+fi
+chmod 600 "$G164_WO/.claude/memory/seeds.log"
+
+G164_N=$(bash -c 'source "$0/bin/lib/seeds.sh"; for w in S-010 s-7 S-0 S-1x S-123456789 S-99999999 X-1 "S-"; do printf "[%s]" "$(_seeds_norm "$w")"; done' "$APD_PLUGIN_ROOT")
+_c164 "seed ids are read in base 10 (S-010 is S-0010, not octal 8); S-0, S-1x, nine digits and other prefixes are not ids" \
+    '[ "$G164_N" = "[S-0010][S-0007][][][][S-99999999][][]" ]'
+
+# ---- 3. the spec advance: the ledger begins there; a named seed that is not open gets a NOTE
+G164_S="$G164_T/s"; mkdir -p "$G164_S/.apd/pipeline" "$G164_S/.claude/memory"; printf 'PROJECT_NAME=g164\n' > "$G164_S/.apd/config"
+printf '## [2026-07-08] old one\n**Status:** deferred\n## [2026-07-09] old two\n**Status:** deferred\n' > "$G164_S/.claude/memory/deferred-tasks.md"
+printf '## Task S\n**Acceptance criteria:**\n- R1: x\n' > "$G164_S/.apd/pipeline/spec-card.md"
+printf 'Task S|2026-12-07T10:00:00Z\n' > "$G164_S/.apd/pipeline/.guide-marker"
+G164_OUT=$(_pa164 "$G164_S" spec "Task S" 2>&1); G164_RC=$?
+_c164 "the ledger begins at a spec advance: start legacy=2 and both entries as legacy seeds, before any spinoff" \
+    '[ "$G164_RC" = 0 ] && _ev164 "$G164_S" start | grep -q "legacy=2|" && [ "$(_n164 "$G164_S" legacy)" = 2 ] && [ "$(_n164 "$G164_S" open)" = 0 ]'
+_pa164 "$G164_S" seed-drop S-0002 "duplicate of S-0001" >/dev/null 2>&1
+printf '## Task S\n**Acceptance criteria:**\n- R1: x\n**Closes:** S-0001, S-0002, S-0099\n' > "$G164_S/.apd/pipeline/spec-card.md"
+printf 'Task S|2026-12-07T10:00:00Z\n' > "$G164_S/.apd/pipeline/.guide-marker"
+G164_OUT=$(_pa164 "$G164_S" spec "Task S" 2>&1); G164_RC=$?
+_c164 "a **Closes:** seed that is not open (dropped, no such seed) gets a NOTE at the spec advance and the step goes on; the open one is not named" \
+    '[ "$G164_RC" = 0 ] && echo "$G164_OUT" | grep -qF "NOTE: **Closes:** names seeds that are not open: S-0002 (dropped) S-0099 (no such seed)" && ! echo "$G164_OUT" | grep -F "NOTE: **Closes:**" | grep -q "S-0001"'
+
+_vrs164() {   # <dir> → exit code and output of both spec-card parsers, the card's own path left out
+    local d="$1" o1 o2 r1 r2
+    o1=$( cd "$d" && APD_PROJECT_DIR="$d" bash "$APD_PLUGIN_ROOT/bin/core/verify-regression-surface" 2>&1 ); r1=$?
+    o2=$( cd "$d" && APD_PROJECT_DIR="$d" bash "$APD_PLUGIN_ROOT/bin/core/verify-plan-spec" 2>&1 ); r2=$?
+    printf '%s|%s\n%s\n%s\n' "$r1" "$r2" "$o1" "$o2" | sed "s#$d#D#g"
+}
+for G164_W2 in g1 g2; do
+    mkdir -p "$G164_T/$G164_W2/.apd/pipeline" "$G164_T/$G164_W2/.claude/memory"; printf 'PROJECT_NAME=g164\n' > "$G164_T/$G164_W2/.apd/config"
+    printf '## Plan\n### Backend\n**Implements:** R1\n' > "$G164_T/$G164_W2/.apd/pipeline/implementation-plan.md"
+done
+printf '## T\nregression_gate: strict\n**Acceptance criteria:**\n- R1: x\n- R2: y\n**Human gate:** yes — auth\n**Regression surface:**\n- RS1: login — **Cover:** tests/a\n' > "$G164_T/g1/.apd/pipeline/spec-card.md"
+printf '## T\nregression_gate: strict\n**Acceptance criteria:**\n- R1: x\n- R2: y\n**Human gate:** yes — auth\n**Closes:** S-0001, S-0002 (R3) - RS2: none\n**Regression surface:**\n- RS1: login — **Cover:** tests/a\n' > "$G164_T/g2/.apd/pipeline/spec-card.md"
+G164_V1=$(_vrs164 "$G164_T/g1"); G164_V2=$(_vrs164 "$G164_T/g2")
+_c164 "a **Closes:** line after **Human gate:** changes nothing the regression-surface and plan-spec checks read: the same verdicts and messages with and without it (both checks find something to say on this card)" \
+    '[ "$G164_V1" = "$G164_V2" ] && echo "$G164_V1" | head -1 | grep -qv "^0|0$" && echo "$G164_V1" | grep -q "Evidence" && echo "$G164_V1" | grep -q "R2"'
+
+G164_FMT=$(grep -F '**Closes:** (optional)' "$APD_PLUGIN_ROOT/rules/workflow.md" | sed 's/^[[:space:]]*//')
+printf '## Task S\n**Acceptance criteria:**\n- R1: x\n%s\n' "$G164_FMT" > "$G164_S/.apd/pipeline/spec-card.md"
+printf 'Task S|2026-12-07T10:00:00Z\n' > "$G164_S/.apd/pipeline/.guide-marker"
+G164_OUT=$(_pa164 "$G164_S" spec "Task S" 2>&1); G164_RC=$?
+G164_IDS=$( cd "$G164_S" && PIPELINE_DIR="$G164_S/.apd/pipeline" bash -c 'source "$0/bin/lib/seeds.sh"; _seeds_closes_ids' "$APD_PLUGIN_ROOT" )
+_c164 "workflow.md's **Closes:** format line, kept on a card as written, names no seed (it carries no id): a NOTE says the line closes nothing" \
+    '[ -n "$G164_FMT" ] && [ "$G164_RC" = 0 ] && [ -z "$G164_IDS" ] && echo "$G164_OUT" | grep -qF "NOTE: the **Closes:** line names no seed id"'
+
+printf '## Task S\n**Acceptance criteria:**\n- R1: x\n**Closes:** %s\n' "$(for G164_I in $(seq 1 150); do printf 'S-%04d ' "$G164_I"; done)" > "$G164_S/.apd/pipeline/spec-card.md"
+printf 'Task S|2026-12-07T10:00:00Z\n' > "$G164_S/.apd/pipeline/.guide-marker"
+G164_OUT=$(_pa164 "$G164_S" spec "Task S" 2>&1); G164_RC=$?
+_c164 "a card naming more than 100 seeds gets a NOTE at the spec advance that only the first 100 are read; the step goes on" \
+    '[ "$G164_RC" = 0 ] && echo "$G164_OUT" | grep -qF "NOTE: **Closes:** names 150 seeds; only the first 100 are read"'
+
+# ---- 4. close: the signed card, a committed run, exactly one commit past the verified HEAD
+G164_R=$(_mk164 r); ( cd "$G164_R" && git init -q ) && printf 'a\n' > "$G164_R/a.txt" && _git164 "$G164_R" add a.txt && _git164 "$G164_R" commit -q -m base
+for G164_I in 1 2 3; do _pa164 "$G164_R" spinoff-finding "$G164_I" "x" minor >/dev/null 2>&1; done
+_pa164 "$G164_R" seed-drop S-0003 "overtaken by S-0001" >/dev/null 2>&1
+_arm164 "$G164_R" "**Closes:** S-0001, s-2 (S-0003) S-0042 none;S-1"
+_commit164 "$G164_R" one
+G164_OUT=$( cd "$G164_R" && APD_RESET_COMMIT=$(git rev-parse HEAD) APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset 2>/dev/null ); G164_RC=$?
+G164_H=$(git -C "$G164_R" rev-parse HEAD | cut -c1-12)
+_c164 "reset after the commit: the open seeds the signed card names are closed with run, commit and via=hook (the hook handed over that commit); the step reports them" \
+    '[ "$G164_RC" = 0 ] && echo "$G164_OUT" | grep -qx "Seeds closed: S-0001 S-0002" && _ev164 "$G164_R" close | grep -qF "|close|S-0001|apd=$G164_V run=$G164_RUN commit=$G164_H via=hook|Task 164|" && _ev164 "$G164_R" close | grep -qF "|close|S-0002|apd=$G164_V run=$G164_RUN commit=$G164_H via=hook|Task 164|" && [ "$(_n164 "$G164_R" close)" = 2 ]'
+_c164 "a dropped seed and an id with no seed are not closed: each is an INFO seed-close-skipped; words that are not ids are ignored" \
+    'grep -q "seed-close-skipped|id=S-0003 state=dropped$" "$G164_R/.claude/memory/guard-audit.log" && grep -q "seed-close-skipped|id=S-0042 state=no-such-seed$" "$G164_R/.claude/memory/guard-audit.log" && [ "$(grep -c "seed-close-skipped" "$G164_R/.claude/memory/guard-audit.log")" = 2 ] && [ ! -f "$G164_R/.apd/pipeline/spec-card.md" ]'
+
+_arm164 "$G164_R" "**Closes:** S-0004"; _pa164 "$G164_R" spinoff-finding 4 "x" minor >/dev/null 2>&1
+_commit164 "$G164_R" two
+( cd "$G164_R" && APD_RESET_COMMIT=deadbeef APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "a reset not handed the commit by the hook (or handed another one) still closes, recorded via=reset" \
+    '_ev164 "$G164_R" close | grep -q "|close|S-0004|.* via=reset|"'
+
+_arm164 "$G164_R" "**Closes:** S-0005"; _pa164 "$G164_R" spinoff-finding 5 "x" minor >/dev/null 2>&1
+( cd "$G164_R" && APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "a reset with no commit past the verified HEAD closes nothing: INFO seed-close-no-commit, the seed stays open" \
+    '[ "$(_st164 "$G164_R" S-0005)" = open ] && grep -q "seed-close-no-commit|ids=S-0005 " "$G164_R/.claude/memory/guard-audit.log"'
+
+_arm164 "$G164_R" "**Closes:** S-0005"; _commit164 "$G164_R" three; _commit164 "$G164_R" four
+( cd "$G164_R" && APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "two commits past the verified HEAD (a pull, a second commit) close nothing: INFO seed-close-unlinked, the seed stays open" \
+    '[ "$(_st164 "$G164_R" S-0005)" = open ] && grep -q "seed-close-unlinked|ids=S-0005 " "$G164_R/.claude/memory/guard-audit.log"'
+
+_arm164 "$G164_R" "**Closes:** S-0005"; printf -- '- R2: added after the signature\n' >> "$G164_R/.apd/pipeline/spec-card.md"; _commit164 "$G164_R" five
+( cd "$G164_R" && APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "a card changed after it was signed closes nothing: INFO seed-close-unsigned, the seed stays open" \
+    '[ "$(_st164 "$G164_R" S-0005)" = open ] && grep -q "seed-close-unsigned|ids=S-0005 " "$G164_R/.claude/memory/guard-audit.log"'
+
+cp "$G164_R/.claude/memory/seeds.log" "$G164_T/ledger-r"; G164_SUM=$(shasum -a 256 < "$G164_T/ledger-r" | cut -d' ' -f1)
+mv "$G164_R/.claude/memory/seeds.log" "$G164_T/ledger-r.real"; ln -s "$G164_T/ledger-r.real" "$G164_R/.claude/memory/seeds.log"
+_arm164 "$G164_R" "**Closes:** S-0005"; _commit164 "$G164_R" six
+G164_OUT=$( cd "$G164_R" && APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset 2>&1 ); G164_RC=$?
+_c164 "a ledger that cannot be written never stops the reset: exit 0, the run's files gone, a WARN, the link's target untouched" \
+    '[ "$G164_RC" = 0 ] && [ ! -f "$G164_R/.apd/pipeline/spec-card.md" ] && echo "$G164_OUT" | grep -q "WARN: seed ledger cannot be written (.*) — closes not recorded" && [ "$(shasum -a 256 < "$G164_T/ledger-r.real" | cut -d" " -f1)" = "$G164_SUM" ]'
+rm -f "$G164_R/.claude/memory/seeds.log"; mv "$G164_T/ledger-r.real" "$G164_R/.claude/memory/seeds.log"
+
+_arm164 "$G164_R" ""; _commit164 "$G164_R" seven; G164_SUM=$(shasum -a 256 < "$G164_R/.claude/memory/seeds.log" | cut -d' ' -f1); G164_AU=$(grep -c "seed-close" "$G164_R/.claude/memory/guard-audit.log")
+( cd "$G164_R" && APD_PROJECT_DIR="$G164_R" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "a reset whose card names no seed leaves the ledger byte for byte as it was and logs nothing about seeds" \
+    '[ "$(shasum -a 256 < "$G164_R/.claude/memory/seeds.log" | cut -d" " -f1)" = "$G164_SUM" ] && [ "$(grep -c "seed-close" "$G164_R/.claude/memory/guard-audit.log")" = "$G164_AU" ]'
+
+G164_U=$(_mk164 u); ( cd "$G164_U" && git init -q )
+_pa164 "$G164_U" spinoff-finding 1 "x" minor >/dev/null 2>&1
+_arm164 "$G164_U" "**Closes:** S-0001"; printf 'a\n' > "$G164_U/a.txt"; _git164 "$G164_U" add a.txt; _git164 "$G164_U" commit -q -m first
+( cd "$G164_U" && APD_PROJECT_DIR="$G164_U" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "on a repository whose verifier saw no commit yet, the first commit closes the named seed" \
+    '[ "$(_st164 "$G164_U" S-0001)" = closed ]'
+
+G164_U2=$(_mk164 u2); ( cd "$G164_U2" && git init -q )
+_pa164 "$G164_U2" spinoff-finding 1 "x" minor >/dev/null 2>&1
+_arm164 "$G164_U2" "**Closes:** S-0001"; printf 'a\n' > "$G164_U2/a.txt"; _git164 "$G164_U2" add a.txt; _git164 "$G164_U2" commit -q -m first; _commit164 "$G164_U2" second
+( cd "$G164_U2" && APD_PROJECT_DIR="$G164_U2" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "on a repository whose verifier saw no commit yet, two commits close nothing: INFO seed-close-unlinked, the seed stays open" \
+    '[ "$(_st164 "$G164_U2" S-0001)" = open ] && grep -q "seed-close-unlinked|ids=S-0001 " "$G164_U2/.claude/memory/guard-audit.log"'
+_pa164 "$G164_U2" seed-drop S-0001 "decided against" >/dev/null 2>&1
+_c164 "seed-drop with no run open records run=none and no task" \
+    '_ev164 "$G164_U2" drop | grep -qF "|drop|S-0001|apd=$G164_V run=none|-|decided against"'
+
+G164_M=$(_mk164 m); ( cd "$G164_M" && git init -q ) && printf 'a\n' > "$G164_M/a.txt" && _git164 "$G164_M" add a.txt && _git164 "$G164_M" commit -q -m base
+_pa164 "$G164_M" spinoff-finding 1 "x" minor >/dev/null 2>&1
+_arm164 "$G164_M" "**Closes:** S-0001"
+G164_MA=$(git -C "$G164_M" rev-parse HEAD); G164_TR=$(git -C "$G164_M" rev-parse 'HEAD^{tree}')
+G164_O=$(_git164 "$G164_M" commit-tree "$G164_TR" -p "$G164_MA" -m upstream); G164_MG=$(_git164 "$G164_M" commit-tree "$G164_TR" -p "$G164_MA" -p "$G164_O" -m merge)
+_git164 "$G164_M" update-ref "refs/heads/$(git -C "$G164_M" symbolic-ref --short HEAD)" "$G164_MG"
+( cd "$G164_M" && APD_RESET_COMMIT="$G164_MG" APD_PROJECT_DIR="$G164_M" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "a merge whose first parent is the verified HEAD (a pull) closes nothing: INFO seed-close-unlinked, the seed stays open" \
+    '[ "$(_st164 "$G164_M" S-0001)" = open ] && grep -q "seed-close-unlinked|ids=S-0001 " "$G164_M/.claude/memory/guard-audit.log"'
+
+G164_SP=$(_mk164 sp); ( cd "$G164_SP" && git init -q ) && printf 'a\n' > "$G164_SP/a.txt" && _git164 "$G164_SP" add a.txt && _git164 "$G164_SP" commit -q -m base
+for G164_I in 1 2 3 4 5; do _pa164 "$G164_SP" spinoff-finding "$G164_I" "x" minor >/dev/null 2>&1; done
+_arm164 "$G164_SP" '- **Closes:** `S-0001`. S-0002/S-0003 [S-0004](x) and S-NNNN'; _commit164 "$G164_SP" fix
+G164_OUT=$( cd "$G164_SP" && APD_PROJECT_DIR="$G164_SP" bash "$G164_PA" reset 2>/dev/null )
+_c164 "a **Closes:** line after a list marker, with ids in backticks, before a full stop, joined by a slash or in a link, closes each of them; S-NNNN is not an id" \
+    'echo "$G164_OUT" | grep -qx "Seeds closed: S-0001 S-0002 S-0003 S-0004" && [ "$(_st164 "$G164_SP" S-0005)" = open ]'
+
+G164_CP=$(_mk164 cp); ( cd "$G164_CP" && git init -q ) && printf 'a\n' > "$G164_CP/a.txt" && _git164 "$G164_CP" add a.txt && _git164 "$G164_CP" commit -q -m base
+_pa164 "$G164_CP" spinoff-finding 1 "x" minor >/dev/null 2>&1
+G164_MANY=$(for G164_I in $(seq 2 150); do printf 'S-%04d ' "$G164_I"; done)
+_arm164 "$G164_CP" "**Closes:** S-0001 $G164_MANY"; _commit164 "$G164_CP" fix
+( cd "$G164_CP" && APD_PROJECT_DIR="$G164_CP" bash "$G164_PA" reset >/dev/null 2>&1 )
+_c164 "a card naming more than 100 seeds: the first 100 are read (INFO seed-close-capped named=150 read=100), the rest ignored; the reset finishes" \
+    '[ "$(_st164 "$G164_CP" S-0001)" = closed ] && grep -q "seed-close-capped|named=150 read=100$" "$G164_CP/.claude/memory/guard-audit.log" && [ "$(grep -c "seed-close-skipped" "$G164_CP/.claude/memory/guard-audit.log")" = 99 ] && [ ! -f "$G164_CP/.apd/pipeline/spec-card.md" ]'
+
+G164_HK=$(_mk164 hk); ( cd "$G164_HK" && git init -q ) && printf 'a\n' > "$G164_HK/a.txt" && _git164 "$G164_HK" add a.txt && _git164 "$G164_HK" commit -q -m base
+_pa164 "$G164_HK" spinoff-finding 1 "x" minor >/dev/null 2>&1
+_arm164 "$G164_HK" "**Closes:** S-0001"; _commit164 "$G164_HK" fix
+( cd "$G164_HK" && APD_PROJECT_DIR="$G164_HK" bash "$G164_PC" --command 'APD_ORCHESTRATOR_COMMIT=1 git commit -m fix' >/dev/null 2>&1 )
+_c164 "the post-commit hook, after a signed commit, resets with that commit handed over: the seed is closed via=hook" \
+    '_ev164 "$G164_HK" close | grep -q "|close|S-0001|.* via=hook|" && [ ! -f "$G164_HK/.apd/pipeline/spec-card.md" ]'
+
+# ---- 4b. the library's own refusals, each reached directly (a public step stops at the first one that answers)
+_lib164() { ( cd "$1" && MEMORY_DIR="$1/.claude/memory" APD_VERSION="$G164_V" bash -c 'source "$0/bin/lib/seeds.sh"; eval "$1"' "$APD_PLUGIN_ROOT" "$2" 2>/dev/null ); }
+G164_B="$G164_T/b"; mkdir -p "$G164_B/.claude/memory"; G164_BM="$G164_B/.claude/memory"
+printf 'victim\n' > "$G164_T/victim3"; ln -s "$G164_T/victim3" "$G164_BM/seeds.log"
+G164_R1=$(_lib164 "$G164_B" '_seeds_ensure; echo $?'); G164_R2=$(_lib164 "$G164_B" '_seeds_append "line"; echo $?')
+_c164 "_seeds_ensure and _seeds_append each refuse a ledger that is a link; its target is untouched" \
+    '[ "$G164_R1" = 1 ] && [ "$G164_R2" = 1 ] && [ "$(cat "$G164_T/victim3")" = victim ]'
+rm -f "$G164_BM/seeds.log"; mkdir "$G164_BM/seeds.log"
+G164_R1=$(_lib164 "$G164_B" '_seeds_ensure; echo $?')
+_c164 "_seeds_ensure refuses a ledger path that is a directory and writes nothing into it" \
+    '[ "$G164_R1" = 1 ] && [ -z "$(ls -A "$G164_BM/seeds.log")" ]'
+rmdir "$G164_BM/seeds.log"; mkdir "$G164_BM/deferred-tasks.md"
+G164_R1=$(_lib164 "$G164_B" '_seeds_ensure; echo $?')
+_c164 "_seeds_ensure does not begin the ledger when deferred-tasks.md is not a file (a directory): nothing would be imported from it" \
+    '[ "$G164_R1" = 1 ] && [ ! -e "$G164_BM/seeds.log" ]'
+rmdir "$G164_BM/deferred-tasks.md"; mkfifo "$G164_BM/deferred-tasks.md"
+G164_R1=$( cd "$G164_B" && MEMORY_DIR="$G164_BM" perl -e 'alarm 5; exec @ARGV' bash -c 'source "$0/bin/lib/seeds.sh"; _seeds_ensure' "$APD_PLUGIN_ROOT" >/dev/null 2>&1; echo $? )
+_c164 "_seeds_ensure never opens a deferred-tasks.md that is a pipe (it would wait for a writer forever): it returns at once, no ledger" \
+    '[ "$G164_R1" = 1 ] && [ ! -e "$G164_BM/seeds.log" ]'
+rm -f "$G164_BM/deferred-tasks.md"; printf '## [2026-07-08] a\n' > "$G164_BM/deferred-tasks.md"
+printf 'victim\n' > "$G164_T/victim4"; ln -s "$G164_T/victim4" "$G164_BM/.seeds.log.import"
+G164_R1=$(_lib164 "$G164_B" 'rm() { :; }; _seeds_ensure; echo $?')
+_c164 "the import file is created exclusively: a link planted there after the clean-up is not written through" \
+    '[ "$G164_R1" = 1 ] && [ "$(cat "$G164_T/victim4")" = victim ] && [ ! -e "$G164_BM/seeds.log" ]'
+rm -f "$G164_BM/.seeds.log.import"
+G164_R1=$(_lib164 "$G164_B" 'awk() { [ -e "$MEMORY_DIR/seeds.log" ] || printf "other writer\n" > "$MEMORY_DIR/seeds.log"; command awk "$@"; }; _seeds_ensure; echo $?')
+_c164 "a ledger another writer began while the import ran is kept, not replaced; the import file is removed" \
+    '[ "$G164_R1" = 0 ] && [ "$(cat "$G164_BM/seeds.log")" = "other writer" ] && [ ! -e "$G164_BM/.seeds.log.import" ]'
+
+G164_G="$G164_T/gl"; mkdir -p "$G164_G/.claude/memory"
+{   G164_TS="2026-12-07 10:00:00"
+    printf '%s|v1|start|-|apd=t legacy=3|-|\n' "$G164_TS"
+    printf '%s|v1|legacy|S-0001|apd=t line=1 date=none sev=none|a|x\n' "$G164_TS"
+    printf '%s|v1|legacy|S-0002|apd=t line=2 date=none sev=none|b|x\n' "$G164_TS"
+    printf '%s|v1|open|S-0003|apd=t run=1 sev=minor scale=cim src=cr fid=1|t|x\n' "$G164_TS"
+    printf '%s|v1|open|S-0004|apd=t run=1 sev=low scale=chml src=cr fid=2|t|x\n' "$G164_TS"
+    printf '%s|v1|close|S-0003|apd=t run=2 commit=abc via=hook|t|\n' "$G164_TS"
+    printf '%s|v1|drop|S-0003|apd=t run=2|t|a drop after the close\n' "$G164_TS"
+    printf '%s|v1|drop|S-0004|apd=t run=2|t|y\n' "$G164_TS"
+    printf '%s|v1|close|S-0004|apd=t run=3 commit=abd via=hook|t|\n' "$G164_TS"
+    printf '%s|v1|close|S-0001|apd=t run=3 commit=abe via=reset|t|\n' "$G164_TS"
+    printf '%s|v1|open|S-0001|apd=t run=3 sev=minor scale=cim src=cr fid=9|t|an open for a known id\n' "$G164_TS"
+    printf '%s|v1|open|S-12|apd=t run=3 sev=minor scale=cim src=cr fid=9|t|an id of two digits\n' "$G164_TS"
+    printf '%s|v1|start|S-0099|apd=t legacy=9|-|\n' "$G164_TS"
+    printf '%s|v1|open|S-123456789|apd=t run=3 sev=minor scale=cim src=cr fid=9|t|an id of nine digits\n' "$G164_TS"
+    printf 'yesterday|v1|open|S-0070|apd=t run=3 sev=minor scale=cim src=cr fid=9|t|no time stamp\n'
+    printf '%s|v2|open|S-0071|apd=t run=3 sev=minor scale=cim src=cr fid=9|t|another version\n' "$G164_TS"
+} > "$G164_G/.claude/memory/seeds.log"
+G164_O=$(_lib164 "$G164_G" 'for i in S-0001 S-0002 S-0003 S-0004; do printf "%s=%s " "$i" "$(_seeds_state "$i")"; done; _seeds_next_id')
+_c164 "a seed's first close or drop is its last: a drop after a close, a close after a drop and an open for a known id change nothing; a line with no time stamp, of another format version, with a short id, an id of nine digits or a start with an id is not read" \
+    '[ "$G164_O" = "S-0001=closed S-0002=legacy S-0003=closed S-0004=dropped S-0005" ]'
+G164_O=$(_lib164 "$G164_G" '_seeds_show')
+_c164 "show seeds counts by the same rules: a close after a drop is no close and no hook close; the ledger declaring more legacy entries than it holds is a WARN; the five unread lines are skipped" \
+    'echo "$G164_O" | grep -qF "Prospective (since the ledger began): opened 2, closed by a commit 1 (1 via the post-commit hook), dropped 1, open 0" && echo "$G164_O" | grep -qF "Legacy (imported from deferred-tasks.md; severity not recorded): 2 — closed by a commit 1, dropped 0, still listed 1" && echo "$G164_O" | grep -qF "WARN: the ledger declares 3 legacy entries and holds 2" && echo "$G164_O" | grep -q "Skipped: 5 malformed"'
+
+G164_RO=$(_mk164 ro); ( cd "$G164_RO" && git init -q ) && printf 'a\n' > "$G164_RO/a.txt" && _git164 "$G164_RO" add a.txt && _git164 "$G164_RO" commit -q -m base
+_pa164 "$G164_RO" spinoff-finding 1 "x" minor >/dev/null 2>&1
+chmod 444 "$G164_RO/.claude/memory/seeds.log"
+if [ -w "$G164_RO/.claude/memory/seeds.log" ]; then
+    _c164 "a ledger that cannot be written (not measurable here: the user can write a read-only file)" 'true'
+else
+    G164_SUM=$(shasum -a 256 < "$G164_RO/.claude/memory/seeds.log" | cut -d' ' -f1)
+    G164_O1=$(_pa164 "$G164_RO" spinoff-finding 2 "y" minor 2>&1); G164_R1=$?
+    G164_O2=$(_pa164 "$G164_RO" seed-drop S-0001 "z" 2>&1); G164_R2=$?
+    _arm164 "$G164_RO" "**Closes:** S-0001"; _commit164 "$G164_RO" fix
+    G164_O3=$( cd "$G164_RO" && APD_PROJECT_DIR="$G164_RO" bash "$G164_PA" reset 2>&1 ); G164_R3=$?
+    _c164 "a ledger that cannot be written: the spinoff still records its prose and warns (exit 0), seed-drop is refused (exit 1), the reset warns and finishes (exit 0); the ledger unchanged; no shell error text in their output" \
+        '! echo "$G164_O1$G164_O2$G164_O3" | grep -qi "permission denied" && [ "$G164_R1" = 0 ] && echo "$G164_O1" | grep -q "WARN: seed ledger cannot be written" && grep -q "finding #2$" "$G164_RO/.claude/memory/deferred-tasks.md" && [ "$G164_R2" = 1 ] && echo "$G164_O2" | grep -q "the seed ledger cannot be written" && [ "$G164_R3" = 0 ] && echo "$G164_O3" | grep -q "WARN: seed ledger cannot be written (.*) — S-0001 not closed" && [ ! -f "$G164_RO/.apd/pipeline/spec-card.md" ] && [ "$(shasum -a 256 < "$G164_RO/.claude/memory/seeds.log" | cut -d" " -f1)" = "$G164_SUM" ]'
+fi
+chmod 644 "$G164_RO/.claude/memory/seeds.log"
+
+G164_F=$(_mk164 f)
+_pa164 "$G164_F" spinoff-finding 1 "x" minor >/dev/null 2>&1
+mv "$G164_F/.claude/memory/deferred-tasks.md" "$G164_T/deferred-f"; mkfifo "$G164_F/.claude/memory/deferred-tasks.md"
+( _pa164 "$G164_F" spinoff-finding 2 "second" minor >/dev/null 2>&1 ) & G164_PID=$!
+G164_SEEN=no; G164_I=0
+while [ "$G164_I" -lt 100 ]; do
+    _ev164 "$G164_F" open | grep -q "|S-0002|" && { G164_SEEN=yes; break; }
+    sleep 0.1; G164_I=$((G164_I + 1))
+done
+# Read the pipe until the step ends — each read bounded, a step that still waits is ended (a red run must not hang the suite)
+G164_PROSE=""; G164_I=0
+while kill -0 "$G164_PID" 2>/dev/null && [ "$G164_I" -lt 4 ]; do
+    G164_PROSE="$G164_PROSE$(perl -e 'alarm 5; exec @ARGV' cat "$G164_F/.claude/memory/deferred-tasks.md" 2>/dev/null)"
+    G164_J=0; while kill -0 "$G164_PID" 2>/dev/null && [ "$G164_J" -lt 20 ]; do sleep 0.1; G164_J=$((G164_J + 1)); done
+    G164_I=$((G164_I + 1))
+done
+kill -0 "$G164_PID" 2>/dev/null && { pkill -TERM -P "$G164_PID" 2>/dev/null; kill "$G164_PID" 2>/dev/null; }
+wait "$G164_PID" 2>/dev/null
+_c164 "the ledger is written before the prose: while the prose cannot be written yet, the seed is already on record (a kill between the two leaves the seed, never a seed without an id)" \
+    '[ "$G164_SEEN" = yes ] && echo "$G164_PROSE" | grep -q "S-0002 Spinoff from"'
+
+# ---- 5. seed-drop
+G164_X=$(_mk164 x)
+printf '## [2026-07-08] old\n**Status:** deferred\n' > "$G164_X/.claude/memory/deferred-tasks.md"
+G164_OUT=$(_pa164 "$G164_X" seed-drop S-0001 "the old entry is overtaken" 2>&1); G164_RC=$?
+_c164 "seed-drop as the first ledger step begins the ledger itself (start, the legacy import) and drops a legacy seed" \
+    '[ "$G164_RC" = 0 ] && _ev164 "$G164_X" start | grep -q "legacy=1|" && [ "$(_st164 "$G164_X" S-0001)" = dropped ] && grep -q "seed-drop|id=S-0001 was=legacy$" "$G164_X/.claude/memory/guard-audit.log"'
+_pa164 "$G164_X" spinoff-finding 1 "x" minor >/dev/null 2>&1
+G164_OUT=$(_pa164 "$G164_X" seed-drop s-2 "$(printf 'duplicate\r\nof S-0001')" 2>&1); G164_RC=$?
+_c164 "seed-drop: an open seed (named in any case, without its zeros) is dropped with the reason, its line breaks made spaces (one ledger line); INFO seed-drop" \
+    '[ "$G164_RC" = 0 ] && _ev164 "$G164_X" drop | grep -qxF "$(_ev164 "$G164_X" drop | grep "|S-0002|" | cut -d"|" -f1)|v1|drop|S-0002|apd=$G164_V run=$G164_RUN|Task 164|duplicate  of S-0001" && [ "$(_log164 "$G164_X" | grep -c "of S-0001")" = 1 ] && grep -q "seed-drop|id=S-0002 was=open$" "$G164_X/.claude/memory/guard-audit.log"'
+G164_LN=$(_log164 "$G164_X" | grep -c .)
+G164_O1=$(_pa164 "$G164_X" seed-drop S-0002 "again" 2>&1); G164_R1=$?
+G164_O2=$(_pa164 "$G164_X" seed-drop S-0077 "no such" 2>&1); G164_R2=$?
+G164_O3=$(_pa164 "$G164_X" seed-drop S-0002 2>&1); G164_R3=$?
+G164_O4=$(_pa164 "$G164_X" seed-drop nonsense "x" 2>&1); G164_R4=$?
+_c164 "seed-drop refuses a seed already dropped, an unknown seed, a missing reason and a word that is not an id — exit 1 each, the ledger unchanged" \
+    '[ "$G164_R1$G164_R2$G164_R3$G164_R4" = 1111 ] && echo "$G164_O1" | grep -q "already dropped" && echo "$G164_O2" | grep -q "no seed S-0077" && echo "$G164_O3" | grep -q "needs a seed id AND a reason" && [ "$(_log164 "$G164_X" | grep -c .)" = "$G164_LN" ]'
+G164_O5=$(_pa164 "$G164_R" seed-drop S-0001 "x" 2>&1); G164_R5=$?
+_c164 "seed-drop refuses a seed a commit already closed" \
+    '[ "$G164_R5" = 1 ] && echo "$G164_O5" | grep -q "already closed"'
+
+G164_O=$(_pa164 "$G164_R" show seeds 2>&1)
+_c164 "show seeds counts closes by how they were recorded: two via the post-commit hook, one via a reset" \
+    'echo "$G164_O" | grep -qF "Prospective (since the ledger began): opened 5, closed by a commit 3 (2 via the post-commit hook), dropped 1, open 1"'
+
+# ---- 6. show seeds: prospective and legacy apart, scales apart
+G164_W=$(_mk164 w)
+G164_O0=$(_pa164 "$G164_W" show seeds 2>&1)
+_c164 "show seeds before the ledger began says so and does not begin it (a read)" \
+    'echo "$G164_O0" | grep -q "Seed ledger: not started" && [ ! -e "$G164_W/.claude/memory/seeds.log" ]'
+printf '## [2026-07-08] old one\n**Status:** deferred\n## [2026-07-09] old two\n**Status:** deferred\n' > "$G164_W/.claude/memory/deferred-tasks.md"
+_pa164 "$G164_W" spinoff-finding 1 "first" minor adv >/dev/null 2>&1
+_pa164 "$G164_W" spinoff-finding 2 "second" high cr >/dev/null 2>&1
+echo "ADVERSARIAL:3:1:2" > "$G164_W/.apd/pipeline/.adversarial-summary"
+_cdx164 "$G164_W" spinoff-finding 3 "third" critical >/dev/null 2>&1
+_pa164 "$G164_W" spinoff-finding 4 "fourth" critical adv >/dev/null 2>&1
+_pa164 "$G164_W" seed-drop S-0001 "overtaken" >/dev/null 2>&1
+printf '\n## [2026-12-07] written by hand\n' >> "$G164_W/.claude/memory/deferred-tasks.md"
+printf '2026-12-07 10:00:00|v1|open|S-00\n' >> "$G164_W/.claude/memory/seeds.log"
+G164_O=$(_pa164 "$G164_W" show seeds 2>&1)
+_c164 "show seeds: prospective counts, open seeds per scale (never added across scales), legacy apart, entries written without spinoff-finding, malformed lines skipped, the open seeds listed" \
+    'echo "$G164_O" | grep -qF "Prospective (since the ledger began): opened 4, closed by a commit 0 (0 via the post-commit hook), dropped 0, open 4" && echo "$G164_O" | grep -q "open, critical/important/minor: *critical 1, important 0, minor 1$" && echo "$G164_O" | grep -q "open, critical/high/medium/low (Codex code reviewer): critical 0, high 1, medium 0, low 0$" && echo "$G164_O" | grep -q "open, critical with the scale not known: 1$" && echo "$G164_O" | grep -qF "Legacy (imported from deferred-tasks.md; severity not recorded): 2 — closed by a commit 0, dropped 1, still listed 1" && echo "$G164_O" | grep -q "Not in the ledger: 1 entries" && echo "$G164_O" | grep -q "Skipped: 1 malformed" && echo "$G164_O" | grep -q "^  S-0003  minor/cim " && echo "$G164_O" | grep -q "^  S-0005  critical/unknown "'
+G164_O=$(_pa164 "$G164_W" show seeds legacy 2>&1)
+_c164 "show seeds legacy lists the legacy seeds still listed (to name them in **Closes:**), not the dropped one" \
+    'echo "$G164_O" | grep -q "^  S-0002  2026-07-09  \[2026-07-09\] old two$" && ! echo "$G164_O" | grep -q "^  S-0001 "'
+_c164 "every ledger line carries the version of APD that wrote it" \
+    '[ "$(_log164 "$G164_W" | grep -c .)" -ge 7 ] && [ "$(_log164 "$G164_R" | grep -c .)" -ge 9 ] && _log164 "$G164_W" | awk -F"|" -v v="apd=$G164_V" "NF == 7 && index(\$5, v) != 1 { b = 1 } END { exit b }" && _log164 "$G164_R" | awk -F"|" -v v="apd=$G164_V" "NF == 7 && index(\$5, v) != 1 { b = 1 } END { exit b }"'
+
+# ---- 7. text
+G164_GCC="$REPO_ROOT/skills/apd-pipeline-guide/SKILL.md"; G164_GCX="$APD_PLUGIN_ROOT/skills/apd-pipeline-guide/SKILL.md"
+G164_WF="$APD_PLUGIN_ROOT/rules/workflow.md"; G164_AG="$APD_PLUGIN_ROOT/templates/codex/AGENTS.md"
+_c164 "guide (CC + Codex), workflow.md and AGENTS.md give spinoff-finding its severity and name **Closes:**, seed-drop and show seeds" \
+    'G164_R0=0; for G164_G in "$G164_GCC" "$G164_GCX" "$G164_WF" "$G164_AG"; do { grep -q "spinoff-finding <id> \"[^\"]*\" <severity> \[cr|adv|sup\]" "$G164_G" && grep -qF "**Closes:** S-0412" "$G164_G" && grep -q "seed-drop S-0412" "$G164_G" && grep -q "show seeds" "$G164_G"; } || G164_R0=1; done; [ "$G164_R0" = 0 ]'
+_two164() { grep -hE 'spinoff-finding <id> ' "$@" 2>/dev/null | grep -vE 'spinoff-finding <id> \\?"[^"]*\\?" +(<severity>|critical|important|minor|high|medium|low)'; }
+_c164 "no usage text left with the two-argument spinoff-finding (it would be refused): guides, workflow.md, AGENTS.md, apd-toggle, toggle-apd, the reload guard, pipeline-advance, SPEC" \
+    '[ -n "$(grep -hE "spinoff-finding <id> " "$APD_PLUGIN_ROOT/bin/core/toggle-apd" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload")" ] && [ -z "$(_two164 "$G164_GCC" "$G164_GCX" "$G164_WF" "$G164_AG" "$REPO_ROOT/skills/apd-toggle/SKILL.md" "$APD_PLUGIN_ROOT/bin/core/toggle-apd" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" "$G164_PA" "$REPO_ROOT/docs/SPEC.md")" ]'
+_c164 "workflow.md's spec card format carries the optional **Closes:** line" \
+    'grep -q "^\*\*Closes:\*\* (optional) Seed ids this task fixes" "$G164_WF"'
+_c164 "SPEC names seeds.log, seed-drop, the **Closes:** line and §164" \
+    'grep -q "seeds.log" "$REPO_ROOT/docs/SPEC.md" && grep -q "seed-drop <seed id>" "$REPO_ROOT/docs/SPEC.md" && grep -qF "**Closes:**" "$REPO_ROOT/docs/SPEC.md" && grep -q "Locked by §164" "$REPO_ROOT/docs/SPEC.md"'
+_c164 "seeds.sh, pipeline-advance and pipeline-post-commit parse under bash and /bin/bash" \
+    'G164_R0=0; for G164_SH in bash /bin/bash; do for G164_FN in lib/seeds.sh core/pipeline-advance core/pipeline-post-commit; do "$G164_SH" -n "$APD_PLUGIN_ROOT/bin/$G164_FN" 2>/dev/null || G164_R0=1; done; done; [ "$G164_R0" = 0 ]'
+rm -rf "$G164_T"
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

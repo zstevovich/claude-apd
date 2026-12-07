@@ -172,7 +172,7 @@ The spec card is hashed at the spec advance and the verifier refuses an edited
 card, so a task's scope is fixed the moment it starts. A finding that arrives
 later — from the reviewer, the adversarial pass or the supervisor alike — and
 is not covered by the R-criteria does not widen the task: it becomes a spinoff
-(`apd pipeline spinoff-finding <id> "<reason>"`, below) and the task finishes
+(`apd pipeline spinoff-finding <id> "<reason>" <severity>`, below) and the task finishes
 what it declared. Re-advancing the spec to absorb it is not a shortcut: it
 wipes the dispatch counters and the `.agents` ledger (`dispatch-budget-reset`),
 and the run starts over on a bigger scope with the clock already spent. The
@@ -193,9 +193,19 @@ findings take the same three):
   seed and continue in scope:
 
   ```bash
-  apd pipeline spinoff-finding <id> "<why out of scope + the follow-up task>"
+  apd pipeline spinoff-finding <id> "<why out of scope + the follow-up task>" <severity> [cr|adv|sup]
   apd pipeline show deferred   # the follow-up backlog
+  apd pipeline show seeds      # the seed ledger: open, closed, dropped
   ```
+
+  `<severity>` is the label the review gave, recorded as given — the code
+  reviewer's `critical | high | medium | low`, the adversarial pass's
+  `critical | important | minor`; `cr|adv|sup` names the review. The command
+  prints the seed's id (`S-0412`). The task that fixes it names it on its spec
+  card, `**Closes:** S-0412`, and the reset after that task's commit records the
+  seed closed. A seed that will not be done (a duplicate, overtaken):
+  `apd pipeline seed-drop S-0412 "<why>"`. The ledger only measures — nothing
+  blocks on it.
 
   In `.adversarial-rationale.md` a spun-off finding is still **`**Status:** accepted`**
   (it is real — it counts in the summary `A`). `spinoff-finding` is the durable
@@ -233,7 +243,7 @@ Applies to the code reviewer's findings and to the adversarial pass alike.
   declared regression-surface item (`RS<n>`) is `[HIGH]` whatever label it came
   with.
 - **`[MEDIUM]` and `[LOW]` (adversarial: minor) — not fixed in this run.** Record
-  each and move on: `apd pipeline spinoff-finding <id> "<what + the follow-up>"`
+  each and move on: `apd pipeline spinoff-finding <id> "<what + the follow-up>" <severity>`
   (accepted once the code review is closed — `apd_advance_pipeline('reviewer')`
   — or an adversarial pass is on record). "It is cheap to fix now" is not a
   reason: the fix is cheap, the review it owes is not, and the fix of a small

@@ -171,7 +171,7 @@ The spec card is hashed at the spec advance and the verifier refuses an edited
 card, so a task's scope is fixed the moment it starts. A finding that arrives
 later — from the reviewer, the adversarial pass or the supervisor alike — and
 is not covered by the R-criteria does not widen the task: it becomes a spinoff
-(`bash .claude/bin/apd pipeline spinoff-finding <id> "<reason>"`, below) and the task finishes
+(`bash .claude/bin/apd pipeline spinoff-finding <id> "<reason>" <severity>`, below) and the task finishes
 what it declared. Re-advancing the spec to absorb it is not a shortcut: it
 wipes the dispatch counters and the `.agents` ledger (`dispatch-budget-reset`),
 and the run starts over on a bigger scope with the clock already spent. The
@@ -191,9 +191,18 @@ and the supervisor's findings take the same three):
   enforcement layer). Record it as a follow-up task seed and continue in scope:
 
   ```bash
-  bash .claude/bin/apd pipeline spinoff-finding <id> "<why out of scope + the follow-up task>"
+  bash .claude/bin/apd pipeline spinoff-finding <id> "<why out of scope + the follow-up task>" <severity> [cr|adv|sup]
   bash .claude/bin/apd pipeline show deferred   # the follow-up backlog
+  bash .claude/bin/apd pipeline show seeds      # the seed ledger: open, closed, dropped
   ```
+
+  `<severity>` is the label the review gave — critical | important | minor —
+  recorded as given; `cr|adv|sup` names the review. The command prints the
+  seed's id (`S-0412`). The task that fixes it names it on its spec card,
+  `**Closes:** S-0412`, and the reset after that task's commit records the seed
+  closed. A seed that will not be done (a duplicate, overtaken):
+  `bash .claude/bin/apd pipeline seed-drop S-0412 "<why>"`. The ledger only
+  measures — nothing blocks on it.
 
   In `.adversarial-rationale.md` a spun-off finding is still **`**Status:** accepted`**
   (it is real — it counts in the summary `A`). `spinoff-finding` is the durable
@@ -232,7 +241,7 @@ and the supervisor.
   an acceptance criterion (`R<n>`) or a declared regression-surface item
   (`RS<n>`) is Important whatever label it came with.
 - **Minor — not fixed in this run.** Record it and move on:
-  `bash .claude/bin/apd pipeline spinoff-finding <id> "<what + the follow-up>"`
+  `bash .claude/bin/apd pipeline spinoff-finding <id> "<what + the follow-up>" minor`
   (accepted once the code review is closed — `apd pipeline reviewer` — or an
   adversarial or supervision pass is on record). "It is cheap to fix now" is not
   a reason: the fix is cheap, the review it owes is not, and the fix of a Minor
@@ -422,7 +431,7 @@ redirects to `.apd/pipeline/` are blocked by design.
 | ~~`max_defects-*`~~ | Gone in v7.0 — the field is ignored and no longer blocks. Drop the line from spec-card; the rationale gate replaces it |
 | `adversarial-timestamp-unparseable` | The `.agents` ledger is corrupt or was hand-edited — the gate fails closed rather than guess an ordering. Inspect it; `apd pipeline reconstruct-agents` rebuilds it from the transcripts |
 | `pipeline-incomplete` | Commit attempted before `verifier.done` — finish the pipeline first |
-| `toggle-off-active-pipeline` | Don't disable APD mid-run to cram an out-of-scope fix — use `apd pipeline spinoff-finding <id> "<reason>"`, or `apd pipeline reset` to end the run |
+| `toggle-off-active-pipeline` | Don't disable APD mid-run to cram an out-of-scope fix — use `apd pipeline spinoff-finding <id> "<reason>" <severity>`, or `apd pipeline reset` to end the run |
 | `supervision-missing` (warn now, BLOCK later) | Dispatch the supervisor on the FINAL diff, record `.supervision-summary` (+ rationale if T>0); re-run verifier. Applies on every profile |
 | `supervision-summary-without-dispatch` | Summary written but no supervisor in agent log — actually dispatch the agent first |
 | `supervision-not-final` | Agent activity after the last supervisor stop — re-dispatch supervisor on the FINAL state |

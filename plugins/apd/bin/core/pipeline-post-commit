@@ -58,7 +58,9 @@ if [ "$_signed_commit" = true ]; then
       echo "Pipeline kept: HEAD did not move, no commit landed in this project." >&2
       exit 0
     fi
-    bash "$SCRIPT_DIR/pipeline-advance" reset >/dev/null 2>&1
+    # v8.2.0: the commit this hook just judged signed is handed to the reset, so a
+    # seed it closes is recorded via=hook (the reset checks it is HEAD)
+    APD_RESET_COMMIT="$(_vt_head)" bash "$SCRIPT_DIR/pipeline-advance" reset >/dev/null 2>&1
     echo "Pipeline reset after successful commit." >&2
     # v8.0.6: leftover processes, told to the model as PostToolUse additionalContext
     # (stdout) — the reset's own warning goes to /dev/null above, and stderr with

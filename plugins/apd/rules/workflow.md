@@ -53,7 +53,7 @@
      the continued reviewer under APD_REVIEW_RESUME). A finding that breaks an
      R-criterion or a declared RS item is Important whatever its label.
    → Minor → not fixed in this run: `bash .claude/bin/apd pipeline spinoff-finding
-     <id> "<what + follow-up>"` once the review is closed. A verdict with no
+     <id> "<what + follow-up>" minor` once the review is closed. A verdict with no
      Critical and no Important ENDS the code review — advance the reviewer gate if
      it is still open (never a second time), no further fix round, no further
      reviewer. "Cheap to fix now" is not a reason: the review
@@ -86,7 +86,11 @@
      - **spinoff** — real BUT out of THIS task's declared scope (especially the
        ones that surface AT the cycle cap). Do NOT expand the task and do NOT
        `apd toggle off` to cram it in. Record a follow-up task seed and continue
-       in scope: `bash .claude/bin/apd pipeline spinoff-finding <id> "<why out of scope + follow-up>"`.
+       in scope: `bash .claude/bin/apd pipeline spinoff-finding <id> "<why out of scope + follow-up>" <severity> [cr|adv|sup]`
+       (severity as the review gave it). It prints the seed id (`S-0412`): the task that
+       fixes it names it on its spec card as `**Closes:** S-0412`; a seed that will not
+       be done: `bash .claude/bin/apd pipeline seed-drop S-0412 "<why>"`. Ledger:
+       `bash .claude/bin/apd pipeline show seeds` (measurement only).
        In `.adversarial-rationale.md` a spun-off finding is still `**Status:** accepted`
        (it's real — counts in summary `A`); `spinoff-finding` is the deferral record,
        NOT a rationale status (don't invent a `spinoff` status — it BLOCKs at verifier).
@@ -337,7 +341,7 @@ bash .claude/bin/apd pipeline raise-cap builder <N|unlimited> "<reason>"
 bash .claude/bin/apd pipeline raise-cap reviewer <N|unlimited> "<reason>"
 ```
 
-Raises only, reason mandatory, logged as `INFO|cap-raise`, cleared on spec re-advance and reset. If the blocker is an accepted finding that is genuinely **out of this task's scope**, do NOT raise the cap and do NOT `apd toggle off` — **spin it off** to a follow-up task and continue in scope: `bash .claude/bin/apd pipeline spinoff-finding <id> "<reason>"`. When you surface this choice to the user, spinoff is the first, recommended option.
+Raises only, reason mandatory, logged as `INFO|cap-raise`, cleared on spec re-advance and reset. If the blocker is an accepted finding that is genuinely **out of this task's scope**, do NOT raise the cap and do NOT `apd toggle off` — **spin it off** to a follow-up task and continue in scope: `bash .claude/bin/apd pipeline spinoff-finding <id> "<reason>" <severity>`. When you surface this choice to the user, spinoff is the first, recommended option.
 
 ## 0c. Dispatch budget (v7.1) — every dispatch counts, not every advance
 
@@ -431,6 +435,7 @@ Before EVERY task, create a mini-spec:
 **Risks:** What can go wrong.
 **Rollback:** How to revert if it breaks.
 **Human gate:** Whether approval is required (API changes, migrations, auth, deploy).
+**Closes:** (optional) Seed ids this task fixes (S-NNNN, comma-separated; from `apd pipeline show seeds`) — recorded closed after the commit. Delete the line when the task closes none.
 ```
 
 The spec is shared with the user BEFORE implementation.

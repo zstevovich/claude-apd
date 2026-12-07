@@ -122,7 +122,7 @@ if [ "$BUDGET" != "unlimited" ] && [ $((COUNT + 1)) -gt "$BUDGET" ] 2>/dev/null;
   echo "  ${Y}This is the count the cycle cap never counted: every dispatch, not every advance.${R}" >&2
   echo "  Ways forward, in this order:" >&2
   echo "    1. Out-of-scope finding driving the next round? Spin it off and continue in scope:" >&2
-  echo "         bash $APD_SHORTCUT_DISPLAY pipeline spinoff-finding <id> \"<why out of scope + follow-up>\"" >&2
+  echo "         bash $APD_SHORTCUT_DISPLAY pipeline spinoff-finding <id> \"<why out of scope + follow-up>\" <severity>" >&2
   echo "       Task too big for one cycle? Decompose: reset, then two smaller specs." >&2
   echo "    2. The extra rounds are genuinely warranted? Lift the budget in place (reason mandatory, logged):" >&2
   echo "         bash $APD_SHORTCUT_DISPLAY pipeline raise-cap dispatch $CLS <N|unlimited> \"<reason>\"" >&2

@@ -147,7 +147,7 @@ if [ "$NEW_VALUE" = "false" ] && [ "${APD_ACTIVE:-false}" = "true" ] && [ -f "$P
         echo "" >&2
         echo "  If an adversarial finding is real but out of THIS task's scope, do NOT" >&2
         echo "  disable APD to land it. Record it as a follow-up task and continue in scope:" >&2
-        echo "    bash $APD_SHORTCUT_DISPLAY pipeline spinoff-finding <id> \"<why out of scope + the follow-up task>\"" >&2
+        echo "    bash $APD_SHORTCUT_DISPLAY pipeline spinoff-finding <id> \"<why out of scope + the follow-up task>\" <severity>" >&2
         echo "" >&2
         echo "  To finish/abandon the run cleanly first:  bash $APD_SHORTCUT_DISPLAY pipeline reset" >&2
         echo "" >&2

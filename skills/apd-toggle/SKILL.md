@@ -23,7 +23,7 @@ Quick switch for the claude-apd plugin's `enabledPlugins` state in CC settings. 
   and it is usually a finding on exactly the paths that most need one. Since v6.29 the
   toggle refuses this: with `APD_ACTIVE` and a `spec-card.md` present it exits 2 with
   `toggle-off-active-pipeline`. The sanctioned routes, in order:
-  - out of scope → `apd pipeline spinoff-finding <id> "<reason>"`, then continue in scope
+  - out of scope → `apd pipeline spinoff-finding <id> "<reason>" <severity>`, then continue in scope
   - genuinely in scope, out of cycles → `apd pipeline raise-cap builder|reviewer <N> "<reason>"`
   - done with the run → `apd pipeline reset`
   `--force "<reason>"` exists as a valve for a real emergency and logs `toggle-off-forced`;
