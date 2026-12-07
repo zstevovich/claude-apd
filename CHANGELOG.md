@@ -1,5 +1,31 @@
 # Changelog
 
+## v8.2.0 — 2026-12-07
+
+A seed ledger: a spun-off finding is recorded from its spinoff to a close by a commit or a drop. Measurement only — no gate reads it.
+
+Until now `spinoff-finding` wrote a block of prose to `deferred-tasks.md` and nothing more. The finding id is local to its run, there was no run identity, no severity, and nothing could close an entry. On efiskalizacija (2026-12-07) the file held 588 entries, 14 closed by hand in prose, the last on 2026-11-13, and the inflow had grown from ~1.6 to ~7.7 seeds per run.
+
+**`<memory>/seeds.log`.** One event per line, `<time>|v1|<event>|<seed>|apd=<version> <key=value …>|<task>|<text>`: `start`, `legacy`, `open`, `close`, `drop`. Seed ids `S-NNNN`, per project, assigned under the pipeline lock. Every line carries the APD version; `open`, `close` and `drop` carry the run (the `spec.done` epoch, the run id of `pipeline-events.log` and the metrics).
+
+**`spinoff-finding <id> "<reason>" <severity> [cr|adv|sup]`.** The severity the review gave is now required — the one new refusal, argument validation — and recorded as given with its scale, never mapped: `cim` (critical/important/minor: Claude Code reviewers, every adversarial pass, the supervisor) or `chml` (critical/high/medium/low: the Codex code reviewer). `critical` from a Codex caller is `chml` for a code-review finding, `cim` for an adversarial or supervision finding, `unknown` when the review is not named. The source defaults to `cr` when only the code review is on record. The prose entry gets the seed id in its heading, a `**Seed id:**` and a `**Severity:**` line; the command prints `**Closes:** S-NNNN`.
+
+**`**Closes:**` on the spec card.** A task names the seeds it fixes. At the spec advance a named seed that is not open gets a NOTE (advice). At the reset after the commit the seeds are closed — only while the card still matches its signature and HEAD is exactly one commit past the HEAD the verifier step recorded. An edited card, no commit, a pull or several commits close nothing (INFO `seed-close-unsigned|no-commit|unlinked`). The post-commit hook hands the commit it judged signed to the reset: such a close is `via=hook`, any other `via=reset` (a Codex reset through MCP, a manual reset).
+
+**`apd pipeline seed-drop <seed> "<reason>"`.** A seed that will not be done (a duplicate, overtaken, decided against) is recorded as dropped, apart from a close by a commit.
+
+**`apd pipeline show seeds [legacy]`.** Prospective counts (opened, closed by a commit and how many via the hook, dropped, open), open seeds per scale — the scales are never added together — then the legacy block apart, entries written by hand since the ledger began, and malformed lines skipped.
+
+**Legacy.** The ledger begins at the first spec advance, spinoff, seed-drop or reset: a `start` line with the count, then every `## ` entry of `deferred-tasks.md` as a `legacy` seed with `sev=none` (not guessed from the prose) and its last `**Status:**` text. `deferred-tasks.md` is read, never rewritten.
+
+**Interruptions.** The import is built in a file created exclusively and renamed into place only when whole; a ledger another writer began meanwhile is kept. The ledger is written before the prose. A last line a killed write left without its end is ended before the next event; lines without all their fields are skipped by every reader. The ledger is never written through a link. A ledger that cannot be written never stops a spinoff or a reset (they warn); `seed-drop` refuses.
+
+Audit: one independent pass. Reset never broken by the seed code, no new block, scales never mapped: SAFE. Unique ids NOT SAFE and recovery SAFE but for one input; all fixed with rows red on the code before the fix: workflow.md's format line carried two real-looking ids (`S-0412, S-0413`) that a card keeping the line would have closed — it now carries `S-NNNN`, and a `**Closes:**` line that names no id gets a NOTE; a ledger ending in NUL bytes (the shape a crash leaves) hid its cut last line and gave the same id twice — the last byte is now tested with `wc -l`; a ledger that could be written but not read gave S-0001 again — it is no longer written; a merge whose first parent is the verified HEAD closed seeds — a merge closes nothing; ids of nine digits or more are not well formed (the reader and the id parser now agree); a refused write no longer prints the shell's error; ids are read after backticks, full stops, slashes, links and a list marker; at most 100 ids of one card are read (a card with thousands would push the reset past the post-commit hook's 60 s). The fixes were not audited again.
+
+Stated: a close is a claim of the signed spec, not proof of the fix; a single commit someone else made on the verified HEAD counts as the delivery; `APD_RESET_COMMIT` set by hand gives `via=hook`, and the signature of `verified-tree.done` is not checked for a close; a run committed but superseded by a new spec without a reset records no closes; no `verified-tree.done` → no close; ids are unique within one ledger file — two checkouts with a tracked memory dir hand out the same next id, and a merge of their ledgers holds it twice (the first event wins); a ledger lost and begun again numbers the legacy entries anew; a `## ` heading inside a code block of deferred-tasks.md is imported as an entry; a Codex step run through `.claude/bin/apd` in a hybrid project records `critical` as `cim`; `seeds.log` sits beside `deferred-tasks.md` and is not excluded from git.
+
+Proof: §164, 66 rows (63 red on v8.1.3; the other three are invariance rows — the import never rewrites deferred-tasks.md, `**Closes:**` changes no verdict of the regression-surface and plan-spec checks, a reset with no `**Closes:**` leaves the ledger untouched — and hold on v8.1.3 by nature); 103 mutations of the ledger, the spinoff, the close, the drop, the show and the text, every one caught. Old rows calling `spinoff-finding` with two arguments now give a severity. Suite 3604 → 3670, bash 5 and `/bin/bash` 3.2; test-system 36/0; Linux ubuntu:24.04 non-root: the same 85 failing rows as v8.1.3, none in §164.
+
 ## v8.1.3 — 2026-12-05
 
 Four fixes from the first cycles on v8.1.2 (efiskalizacija, 2026-12-04).
