@@ -54,9 +54,22 @@ if [ "${1:-}" = "--startup" ]; then
     [ -f "$_RELOAD_MARKER" ] && rm -f "$_RELOAD_MARKER" && _ss_log "cleared pending-reload marker (startup)"
 fi
 
+# --- v8.2.1: a session older than the APD that set up this project ---
+# A session started before a plugin update keeps running the old plugin. Its
+# session start (a compaction, a resume) used to point .claude/bin/apd back at
+# the old plugin and run the old init over the project; the newer session set
+# both forward again at its own — efiskalizacija, 2026-12-08: four switches in a
+# day, one cycle ran on the hooks of one version and the apd command of the
+# other. Such a session leaves the shortcut (when there is one) and the
+# project's files as they are, and the model is told to have it restarted.
+_SS_AHEAD=$(_apd_project_ahead)
+[ -n "$_SS_AHEAD" ] && _ss_log "older session: plugin $APD_VERSION, project set up by $_SS_AHEAD — shortcut and init left alone"
+
 # --- CRITICAL: Create shortcut FIRST (before anything that might timeout) ---
 APD_CMD="$CLAUDE_DIR/bin/apd"
-if [ ! -f "$APD_CMD" ] || ! grep -q "$APD_PLUGIN_ROOT/bin/apd" "$APD_CMD" 2>/dev/null; then
+if [ -n "$_SS_AHEAD" ] && [ -f "$APD_CMD" ]; then
+    :
+elif [ ! -f "$APD_CMD" ] || ! grep -q "$APD_PLUGIN_ROOT/bin/apd" "$APD_CMD" 2>/dev/null; then
     mkdir -p "$CLAUDE_DIR/bin"
     cat > "$APD_CMD" << SHORTCUT
 #!/bin/bash
@@ -79,7 +92,7 @@ cd "$PROJECT_DIR" || { _ss_log "EXIT: cd failed"; exit 0; }
 # four real configurations, 5.4 s measured in the worst case (every tracked
 # copy edited, no records). A hook that outlives its timeout is CANCELLED — at
 # 5 s that would have stopped init between two files.
-if [ -x "$SCRIPT_DIR/apd-init" ]; then
+if [ -x "$SCRIPT_DIR/apd-init" ] && [ -z "$_SS_AHEAD" ]; then
     LAST_CHECK_FILE="$PIPELINE_DIR/.last-init-check"
     RUN_CHECK=true
     if [ -f "$LAST_CHECK_FILE" ]; then
@@ -309,6 +322,15 @@ done
 echo "  APD: bash .claude/bin/apd <command>"
 echo "       apd pipeline|doctor|verify|trace|init|gh|test"
 echo ""
+
+if [ -n "$_SS_AHEAD" ]; then
+    echo "  WARNING: this session runs APD $APD_VERSION; the project was set up by APD $_SS_AHEAD (a newer plugin was"
+    echo "           installed after this session started). This session's hooks are $APD_VERSION while the apd command"
+    echo "           is the newer one; it leaves the project's files as they are. Ask the user to start a new session"
+    echo "           (exit, then claude) before the next pipeline step. An older APD installed on purpose: run its"
+    echo "           full init once — bash \"$APD_PLUGIN_ROOT/bin/apd\" init"
+    echo ""
+fi
 
 # Pipeline
 if [ -d "$PIPELINE_DIR" ] && ls "$PIPELINE_DIR"/*.done &>/dev/null; then

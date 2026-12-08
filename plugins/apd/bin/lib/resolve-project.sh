@@ -30,6 +30,40 @@ _read_apd_version() {
     fi
 }
 
+# v8.2.1 — _apd_version_newer A B: true when version A is strictly newer than B.
+# Dotted numbers compared part by part (8.10 > 8.9; 8.2 = 8.2.0; 08 = 8); a value
+# that is not digits and dots (empty, "unknown", "8.2.0-beta") is never newer
+# and never older than anything.
+_apd_version_newer() {
+    case "$1" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+    case "$2" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        na = split(a, x, "."); split(b, y, ".")
+        for (i = 1; i <= na; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 }
+        exit 1 }'
+}
+
+# v8.2.1 — _apd_project_ahead: prints the version of APD that last set this
+# project up when it is newer than this plugin (nothing otherwise). Read from
+# what init writes: .claude/.apd-version and the config's APD_VERSION.
+# Two sessions on one project across a plugin update — the one started before
+# the update still runs the old plugin, and its session start (a compaction, a
+# resume) used to point the project back at it. Callers that change the project
+# on their own (session-start, init --quick) leave it alone when this prints a
+# version. Measured on efiskalizacija, 2026-12-08: four switches in a day.
+_apd_project_ahead() {
+    local v best="" cfg="" mark=""
+    [ -n "${APD_CONFIG_FILE:-}" ] && [ -f "$APD_CONFIG_FILE" ] \
+        && cfg=$(grep '^APD_VERSION=' "$APD_CONFIG_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '[:space:]')
+    [ -n "${CLAUDE_DIR:-}" ] && [ -f "$CLAUDE_DIR/.apd-version" ] \
+        && mark=$(tr -d '[:space:]' < "$CLAUDE_DIR/.apd-version" 2>/dev/null)
+    for v in "$mark" "$cfg"; do
+        _apd_version_newer "$v" "${APD_VERSION:-}" || continue
+        if [ -z "$best" ] || _apd_version_newer "$v" "$best"; then best=$v; fi
+    done
+    printf '%s' "$best"
+}
+
 # --- Plugin root ---
 # ${CLAUDE_PLUGIN_ROOT} is set by Claude Code when executing plugin hooks.
 # In v6.0+ everything APD-runtime moved into <repo>/plugins/apd/, so the

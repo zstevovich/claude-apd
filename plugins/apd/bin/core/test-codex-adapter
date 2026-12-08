@@ -20748,9 +20748,9 @@ _c159 "post-commit: the signed commit is not the command's first word (git statu
     '[ -f "$G159_G/.apd/pipeline/verifier.done" ] && _pc159 "$G159_G" "git status --short && APD_ORCHESTRATOR_COMMIT=1 git commit -F msg.txt 2>&1 | tail -2; git log --oneline -1"; ! ls "$G159_G/.apd/pipeline"/*.done >/dev/null 2>&1 && [ ! -e "$G159_G/.apd/pipeline/verified-tree.done" ]'
 _c159 "… and the run's end is on record" \
     'grep -q "|run-end|" "$G159_G/.claude/memory/pipeline-events.log"'
-G159_P=$(_mk159 p)
-_c159 "post-commit: the plain form resets whether or not HEAD moved, as it always did (a commit made from inside a nested repository)" \
-    '[ -n "$(_vouch159 "$G159_P")" ] && _pc159 "$G159_P" "$G159_CMD"; ! ls "$G159_P/.apd/pipeline"/*.done >/dev/null 2>&1'
+G159_P=$(_mk159 p); mkdir -p "$G159_P/vendor/sdk" && git init -q "$G159_P/vendor/sdk"
+_c159 "post-commit: the plain form run from inside a nested repository resets whether or not the project's HEAD moved, as it always did (v8.2.1: in the project's own repository it is judged by HEAD — §165)" \
+    '[ -n "$(_vouch159 "$G159_P")" ] && ( cd "$G159_P/vendor/sdk" && APD_PROJECT_DIR="$G159_P" bash "$G159_PC" --command "$G159_CMD" > "$G159_P.pc" 2>&1 ); ! ls "$G159_P/.apd/pipeline"/*.done >/dev/null 2>&1'
 G159_Q=$(_mk159 q); rm -f "$G159_Q/.claude/scripts/verify-all.sh"; _v67_run_verifier "$G159_Q" >/dev/null 2>&1
 _c159 "post-commit in a project with no verification script: the step still recorded HEAD, a commit that did not land keeps the pipeline" \
     '[ -z "$(_vouch159 "$G159_Q")" ] && _pc159 "$G159_Q" "git add src && $G159_CMD 2>&1 | tail -3"; [ -f "$G159_Q/.apd/pipeline/verifier.done" ] && grep -q "Pipeline kept" "$G159_Q.pc"'
@@ -21054,11 +21054,12 @@ _c162 "switched off: reset exits 0, the run-end line has no orphans field and th
 # ---- 3. the post-commit hook tells the model
 _pcm162() { local d="$1" th="$2" cmd="$3"; ( cd "$d" && env PATH="$G162_T/bin:$PATH" G162_PSOUT="$G162_PSOUT" G162_PSLOG="$G162_PSLOG" APD_ORPHAN_WARN="$th" APD_PROJECT_DIR="$d" bash "$G162_PC" --command "$cmd" ); }
 G162_C=$(_mk162 c); G162_PSLOG="$G162_T/c.calls"
+git -C "$G162_C" -c user.email=t@t -c user.name=t commit -q --allow-empty -m task   # v8.2.1: the commit landed (HEAD moved)
 _pcm162 "$G162_C" 50 'APD_ORCHESTRATOR_COMMIT=1 git commit -m x' > "$G162_T/c.out" 2> "$G162_T/c.err"; G162_CRC=$?
 _c162 "post-commit after a signed commit: the pipeline is reset and stdout is PostToolUse additionalContext naming the leftover processes (exit 0)" \
     '[ "$G162_CRC" = 0 ] && ! ls "$G162_C/.apd/pipeline"/*.done >/dev/null 2>&1 && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1]))[\"hookSpecificOutput\"]; sys.exit(0 if d[\"hookEventName\"]==\"PostToolUse\" and \"60 tail processes\" in d[\"additionalContext\"] else 1)" "$G162_T/c.out"'
 _c162 "… stderr still says the pipeline was reset" 'grep -q "Pipeline reset after successful commit." "$G162_T/c.err"'
-G162_D=$(_mk162 d)
+G162_D=$(_mk162 d); git -C "$G162_D" -c user.email=t@t -c user.name=t commit -q --allow-empty -m task
 _pcm162 "$G162_D" 61 'APD_ORCHESTRATOR_COMMIT=1 git commit -m x' > "$G162_T/d.out" 2>/dev/null
 _c162 "… below the threshold stdout stays empty" '[ ! -s "$G162_T/d.out" ]'
 G162_E=$(_mk162 e)
@@ -22079,6 +22080,249 @@ _c164 "SPEC names seeds.log, seed-drop, the **Closes:** line and §164" \
 _c164 "seeds.sh, pipeline-advance and pipeline-post-commit parse under bash and /bin/bash" \
     'G164_R0=0; for G164_SH in bash /bin/bash; do for G164_FN in lib/seeds.sh core/pipeline-advance core/pipeline-post-commit; do "$G164_SH" -n "$APD_PLUGIN_ROOT/bin/$G164_FN" 2>/dev/null || G164_R0=1; done; done; [ "$G164_R0" = 0 ]'
 rm -rf "$G164_T"
+
+# ═══════════════════════════════════════════════════════════════════
+# 165. Nothing moves a run or a project backwards (v8.2.1)
+#   Three defects from the first cycles on v8.2.0 (efiskalizacija, 2026-12-08):
+#   (1) a signed commit that FAILED reset the finished run — the plain form
+#       (`APD_ORCHESTRATOR_COMMIT=1 git commit …`) reset without asking whether
+#       HEAD moved, and `… 2>&1 | tail -4; git log; git status` made the failed
+#       call exit 0, so the PostToolUse hook ran; the work stayed uncommitted, the
+#       gate then refused the real commit and the owner committed by hand, a
+#       commit tied to no run;
+#   (2) a session started before the plugin update set the project back: at a
+#       compaction its session-start pointed .claude/bin/apd at the old plugin
+#       and ran the old apd-init over the project (.apd-version, APD_VERSION,
+#       workflow.md) — four switches in one day, one cycle ran on hooks of one
+#       version and the apd command of the other;
+#   (3) deferred-tasks.md said "Source: code review" for an adversarial finding
+#       spun off before the adversarial summary was written; the ledger said
+#       src=adv.
+# ═══════════════════════════════════════════════════════════════════
+section "165. Nothing moves a run or a project backwards — failed commit, stale session, spinoff source (v8.2.1)"
+
+G165_T="$(mktemp -d -t apd-g165.XXXXXX)"; G165_T=$(cd "$G165_T" && pwd -P)
+G165_PA="$APD_PLUGIN_ROOT/bin/core/pipeline-advance"
+G165_PC="$APD_PLUGIN_ROOT/bin/core/pipeline-post-commit"
+G165_PCA="$APD_PLUGIN_ROOT/bin/adapter/cc/pipeline-post-commit"
+G165_INIT="$APD_PLUGIN_ROOT/bin/core/apd-init"
+G165_SS="$APD_PLUGIN_ROOT/bin/core/session-start"
+G165_V=$(tr -d '[:space:]' < "$APD_PLUGIN_ROOT/VERSION")
+G165_RUN=1796100000
+G165_CMD='APD_ORCHESTRATOR_COMMIT=1 git commit -m g165'
+_c165() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+_git165() { git -C "$1" -c user.name=g165 -c user.email=g165@x -c commit.gpgsign=false "${@:2}"; }
+_pa165() { local d="$1"; shift; ( cd "$d" && APD_PROJECT_DIR="$d" bash "$G165_PA" "$@" ); }
+# _mk165 <name> [Closes line] — a git project whose run is past the verifier: card
+# signed, every step done, the verified HEAD recorded
+_mk165() {
+    local d="$G165_T/$1" p
+    p="$d/.apd/pipeline"
+    mkdir -p "$p" "$d/.claude/memory" "$d/src"
+    printf 'PROJECT_NAME=g165\n' > "$d/.apd/config"
+    printf '.apd/pipeline/\n.claude/memory/\n' > "$d/.gitignore"
+    printf 'a\n' > "$d/src/a.txt"
+    git init -q "$d" && _git165 "$d" add -A && _git165 "$d" commit -q -m base
+    printf '## Task\n**Acceptance criteria:**\n- R1: x\n%s\n' "${2:-}" > "$p/spec-card.md"
+    shasum -a 256 "$p/spec-card.md" | cut -d' ' -f1 > "$p/.spec-hash"
+    printf '%s|%s|Task 165\n' "$G165_RUN" "2026-12-08 10:00:00" > "$p/spec.done"
+    : > "$p/builder.done"; : > "$p/reviewer.done"; : > "$p/verifier.done"
+    printf '%s|%s|%s.%s|s1\n' "$G165_RUN" "2026-12-08 11:00:00" "$(git -C "$d" rev-parse HEAD)" 4b825dc642cb6eb9a060e54bf8d69288fbee4904 > "$p/verified-tree.done"
+    printf '%s' "$d"
+}
+# _pc165 <project> <command> [cwd] [--cwd value] — the core hook, run from <cwd> (default: the project)
+_pc165() { local d="$1" c="$2" w="${3:-$1}"; shift 3 2>/dev/null || shift $#; ( cd "$w" && APD_PROJECT_DIR="$d" bash "$G165_PC" --command "$c" "$@" > "$d.pc" 2>&1 ); }
+# _pca165 <project> <command> <payload cwd> <process cwd> — the Claude Code adapter with the payload it sends
+_pca165() { ( cd "$4" && jq -cn --arg c "$2" --arg w "$3" '{hook_event_name:"PostToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$w}' | APD_PROJECT_DIR="$1" bash "$G165_PCA" > "$1.pc" 2>&1 ); }
+_kept165() { [ -f "$1/.apd/pipeline/verifier.done" ] && [ -f "$1/.apd/pipeline/spec-card.md" ]; }
+_gone165() { ! ls "$1/.apd/pipeline"/*.done >/dev/null 2>&1; }
+_ends165() { cat "$1/.claude/memory/pipeline-events.log" 2>/dev/null | grep -c '|run-end|' | tr -d ' '; }
+
+# ---- 1. a signed commit that did not land keeps the run
+G165_A=$(_mk165 a)
+G165_FAILCMD='APD_ORCHESTRATOR_COMMIT=1 git commit -F '"$G165_T"'/no-such-msg.txt 2>&1 | tail -4; git log --oneline -2; git status --short'
+( cd "$G165_A" && eval "$G165_FAILCMD" ) >/dev/null 2>&1; G165_RC=$?
+_c165 "the incident's command: the commit fails (no message file), the call still exits 0, HEAD stays where the verifier step recorded it" \
+    '[ "$G165_RC" = 0 ] && [ "$(git -C "$G165_A" rev-parse HEAD)" = "$(head -1 "$G165_A/.apd/pipeline/verified-tree.done" | cut -d"|" -f3 | cut -d. -f1)" ]'
+_pc165 "$G165_A" "$G165_FAILCMD"
+_c165 "post-commit after it: the plain form in the project's own repository with HEAD unmoved — the run is kept, no run-end is written, the hook says why" \
+    '_kept165 "$G165_A" && [ "$(_ends165 "$G165_A")" = 0 ] && grep -q "Pipeline kept: HEAD did not move" "$G165_A.pc" && [ ! -s "$G165_A/.claude/memory/session-log.md" ]'
+G165_B=$(_mk165 b)
+_pc165 "$G165_B" "$G165_CMD" "$G165_B/src"
+_c165 "the plain form run from a subdirectory of the project (same repository), HEAD unmoved: kept" \
+    '_kept165 "$G165_B" && [ "$(_ends165 "$G165_B")" = 0 ]'
+G165_C=$(_mk165 c)
+_pc165 "$G165_C" "$G165_CMD" "$G165_T" --cwd "$G165_C"
+_c165 "the hook's own directory is elsewhere and --cwd names the project: the repository of --cwd is the one judged — kept" \
+    '_kept165 "$G165_C"'
+G165_D=$(_mk165 d); mkdir -p "$G165_T/elsewhere"
+_pca165 "$G165_D" "$G165_CMD" "$G165_D" "$G165_T/elsewhere"
+_c165 "the Claude Code adapter hands the payload's cwd to the core: payload cwd = the project, hook process elsewhere — kept" \
+    '_kept165 "$G165_D" && grep -q "Pipeline kept" "$G165_D.pc"'
+
+# ---- 2. what still resets
+G165_E=$(_mk165 e); _git165 "$G165_E" commit -q --allow-empty -m task
+_pc165 "$G165_E" "$G165_CMD"
+_c165 "the plain form after a commit that landed (HEAD moved): reset, the run's end is on record" \
+    '_gone165 "$G165_E" && [ "$(_ends165 "$G165_E")" = 1 ]'
+G165_F=$(_mk165 f); mkdir -p "$G165_F/vendor/sdk" && git init -q "$G165_F/vendor/sdk"
+_pc165 "$G165_F" "$G165_CMD" "$G165_F/vendor/sdk"
+_c165 "the plain form run from inside a NESTED repository: the commit went there, the project's HEAD cannot show it — reset as it always did" \
+    '_gone165 "$G165_F" && [ "$(_ends165 "$G165_F")" = 1 ]'
+G165_G=$(_mk165 g); mkdir -p "$G165_G/vendor/sdk" && git init -q "$G165_G/vendor/sdk"
+_pca165 "$G165_G" "$G165_CMD" "$G165_G/vendor/sdk" "$G165_G"
+_c165 "… and through the adapter: payload cwd in the nested repository, hook process in the project — reset" \
+    '_gone165 "$G165_G"'
+G165_H=$(_mk165 h); rm -f "$G165_H/.apd/pipeline/verified-tree.done"
+_pc165 "$G165_H" "$G165_CMD"
+_c165 "no verified-HEAD record (a run verified before v8.0.1, or outside git): the plain form resets as before" \
+    '_gone165 "$G165_H"'
+G165_H2="$G165_T/h2"; mkdir -p "$G165_H2/.apd/pipeline" "$G165_H2/.claude/memory"; printf 'PROJECT_NAME=g165\n' > "$G165_H2/.apd/config"
+printf '%s|%s|Task 165\n' "$G165_RUN" "2026-12-08 10:00:00" > "$G165_H2/.apd/pipeline/spec.done"; : > "$G165_H2/.apd/pipeline/verifier.done"
+_pc165 "$G165_H2" "$G165_CMD"
+_c165 "a project outside git (no HEAD, no record): the plain form resets as before" \
+    '_gone165 "$G165_H2"'
+G165_I=$(_mk165 i)
+_pc165 "$G165_I" "$G165_CMD" "$G165_T" --cwd "$G165_T/no-such-dir"
+_c165 "a --cwd/process directory that is not a git repository: the plain form resets as before (no repository to compare)" \
+    '_gone165 "$G165_I"'
+G165_J=$(_mk165 j)
+_pc165 "$G165_J" "git status --short && $G165_CMD"
+_c165 "the signed commit behind another command, HEAD unmoved: kept, as since v8.0.1" \
+    '_kept165 "$G165_J"'
+
+# ---- 3. the seed the run closes waits for the commit that lands
+G165_K=$(_mk165 k "**Closes:** S-0001")
+_pa165 "$G165_K" spinoff-finding K1 "the seed this run fixes" minor >/dev/null 2>&1
+_pc165 "$G165_K" "$G165_FAILCMD"
+G165_K1=$(grep -c '|close|' "$G165_K/.claude/memory/seeds.log" 2>/dev/null | tr -d ' ')
+G165_K2=$(grep -c 'seed-close-' "$G165_K/.claude/memory/guard-audit.log" 2>/dev/null | tr -d ' ')
+printf 'fix\n' >> "$G165_K/src/a.txt"; _git165 "$G165_K" add -A; _git165 "$G165_K" commit -q -m fix
+_pc165 "$G165_K" "$G165_CMD"
+_c165 "a failed signed commit closes nothing and records no seed-close line; the commit that lands next closes the card's seed via=hook" \
+    '[ "${G165_K1:-0}" = 0 ] && [ "${G165_K2:-0}" = 0 ] && grep -q "|close|S-0001|.* via=hook|" "$G165_K/.claude/memory/seeds.log" && _gone165 "$G165_K"'
+
+# ---- 4. version order
+_vn165() { ( APD_PROJECT_DIR="$G165_T" bash -c 'source "$0/bin/lib/resolve-project.sh" >/dev/null 2>&1; _apd_version_newer "$1" "$2"' "$APD_PLUGIN_ROOT" "$1" "$2" ) && echo y || echo n; }
+G165_VT=""
+for G165_P in "8.2.1 8.2.0 y" "8.10.0 8.9.9 y" "9 8.99.99 y" "8.2.0.1 8.2.0 y" "10.0.0 9.9.9 y" \
+              "8.2.0 8.2.0 n" "8.2 8.2.0 n" "8.2.0 8.2 n" "08.2.0 8.2.0 n" "8.1.9 8.2.0 n" "8.2.0 8.10.0 n" \
+              "unknown 8.2.0 n" "- 8.2.0 n" "8.2.0-beta 8.1.0 n" "8.2.0 unknown n" ".8 0 n" "8. 7 n" "8..1 7 n" "8.2.0 8.2.0.0.1 n"; do
+    set -- $G165_P; [ "$1" = - ] && set -- "" "$2" "$3"
+    [ "$(_vn165 "$1" "$2")" = "$3" ] || G165_VT="$G165_VT [$1>$2?]"
+done
+_c165 "_apd_version_newer: dotted numbers compared part by part (8.10 > 8.9, 8.2 = 8.2.0, 08 = 8); anything that is not digits and dots is never newer" \
+    '[ -z "$G165_VT" ]'
+[ -n "$G165_VT" ] && echo "      differs:$G165_VT"
+
+# ---- 5. an automatic init never moves the project back
+# _proj165 <name> <project version> — an APD project as init leaves it, then marked as set up by <version>
+_proj165() {
+    local d="$G165_T/$1"
+    mkdir -p "$d/.claude" "$d/.apd/pipeline"
+    printf '# g165\n' > "$d/CLAUDE.md"
+    printf 'PROJECT_NAME=g165\nSTACK=test\n' > "$d/.apd/config"
+    ( cd "$d" && APD_PROJECT_DIR="$d" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+    if [ -n "$2" ]; then
+        printf '%s\n' "$2" > "$d/.claude/.apd-version"
+        awk -v v="$2" '/^APD_VERSION=/ { print "APD_VERSION=" v; f = 1; next } { print } END { if (!f) print "APD_VERSION=" v }' "$d/.apd/config" > "$d/.apd/config.t" && mv "$d/.apd/config.t" "$d/.apd/config"
+    fi
+    printf '%s' "$d"
+}
+_snap165() { ( cd "$1" && find . -type f ! -path './.apd/pipeline/*' ! -path './.claude/memory/*' -print | LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$(shasum -a 256 "$f" | cut -c1-16)" "$f"; done ); }
+_cfgv165() { grep '^APD_VERSION=' "$1/.apd/config" | cut -d= -f2-; }
+G165_N=$(_proj165 n 99.0.0)
+G165_S0=$(_snap165 "$G165_N")
+G165_OUT=$( cd "$G165_N" && APD_PROJECT_DIR="$G165_N" bash "$G165_INIT" --quick 2>&1 ); G165_RC=$?
+_c165 "apd-init --quick in a project set up by a newer APD (99.0.0): exit 0, not one file changed, a NOTE names both versions and how to proceed" \
+    '[ "$G165_RC" = 0 ] && [ "$(_snap165 "$G165_N")" = "$G165_S0" ] && echo "$G165_OUT" | grep -qF "set up by APD 99.0.0" && echo "$G165_OUT" | grep -qF "this plugin is $G165_V" && echo "$G165_OUT" | grep -q "start a new session"'
+G165_O=$(_proj165 o 99.0.0); rm -f "$G165_O/.claude/.apd-version"; G165_S0=$(_snap165 "$G165_O")
+( cd "$G165_O" && APD_PROJECT_DIR="$G165_O" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+_c165 "… the same when only the config's APD_VERSION is newer (the marker init writes in every runtime): nothing changed, no .apd-version written" \
+    '[ "$(_snap165 "$G165_O")" = "$G165_S0" ] && [ ! -e "$G165_O/.claude/.apd-version" ]'
+G165_P=$(_proj165 p 99.0.0); awk -v v="$G165_V" '/^APD_VERSION=/ { print "APD_VERSION=" v; next } { print }' "$G165_P/.apd/config" > "$G165_P/.apd/config.t" && mv "$G165_P/.apd/config.t" "$G165_P/.apd/config"
+G165_S0=$(_snap165 "$G165_P")
+( cd "$G165_P" && APD_PROJECT_DIR="$G165_P" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+_c165 "… and when only .claude/.apd-version is newer (init --quick sets it first, the config only in update mode): nothing changed" \
+    '[ "$(_snap165 "$G165_P")" = "$G165_S0" ] && [ "$(tr -d "[:space:]" < "$G165_P/.claude/.apd-version")" = 99.0.0 ]'
+G165_PV=""
+for G165_PP in "98.0.0 99.0.0" "99.0.0 98.0.0"; do
+    set -- $G165_PP; G165_D2=$(_proj165 "pv-$1" ""); printf '%s\n' "$1" > "$G165_D2/.claude/.apd-version"
+    awk -v v="$2" '/^APD_VERSION=/ { print "APD_VERSION=" v; f = 1; next } { print } END { if (!f) print "APD_VERSION=" v }' "$G165_D2/.apd/config" > "$G165_D2/.apd/config.t" && mv "$G165_D2/.apd/config.t" "$G165_D2/.apd/config"
+    G165_PV="$G165_PV $( cd "$G165_D2" && APD_PROJECT_DIR="$G165_D2" bash "$G165_INIT" --quick 2>&1 | grep -o "set up by APD [0-9.]*" )"
+done
+_c165 "the NOTE names the newer of the two records, whichever holds it" \
+    '[ "$G165_PV" = " set up by APD 99.0.0 set up by APD 99.0.0" ]'
+G165_Q=$(_proj165 q 1.0.0)
+( cd "$G165_Q" && APD_PROJECT_DIR="$G165_Q" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+_c165 "a project set up by an OLDER APD: init --quick brings it up to this plugin, as before (.apd-version and APD_VERSION)" \
+    '[ "$(tr -d "[:space:]" < "$G165_Q/.claude/.apd-version")" = "$G165_V" ] && [ "$(_cfgv165 "$G165_Q")" = "$G165_V" ]'
+G165_R=$(_proj165 r 99.0.0)
+( cd "$G165_R" && APD_PROJECT_DIR="$G165_R" bash "$G165_INIT" >/dev/null 2>&1 )
+_c165 "the full init (no --quick) in a project set up by a newer APD: it proceeds — the way an older APD installed on purpose takes the project over" \
+    '[ "$(tr -d "[:space:]" < "$G165_R/.claude/.apd-version")" = "$G165_V" ] && [ "$(_cfgv165 "$G165_R")" = "$G165_V" ]'
+
+# ---- 6. session-start of a session older than the project
+mkdir -p "$G165_T/newer/bin"; printf '#!/bin/bash\necho newer\n' > "$G165_T/newer/bin/apd"; printf '99.0.0\n' > "$G165_T/newer/VERSION"
+_sc165() { printf '#!/bin/bash\n# APD — shortcut to plugin entry point\n# Auto-generated by session-start\nexec bash "%s/bin/apd" "$@"\n' "$2" > "$1/.claude/bin/apd"; chmod +x "$1/.claude/bin/apd"; }
+_ss165() { ( cd "$1" && APD_PROJECT_DIR="$1" bash "$G165_SS" "${@:2}" 2>&1 < /dev/null ); }
+G165_U=$(_proj165 u 99.0.0); mkdir -p "$G165_U/.claude/bin"; _sc165 "$G165_U" "$G165_T/newer"
+G165_S0=$(_snap165 "$G165_U"); G165_SC0=$(cat "$G165_U/.claude/bin/apd")
+G165_OUT=$(_ss165 "$G165_U")
+_c165 "session-start of a session older than the project (compaction): the shortcut to the newer plugin is left as it is, init does not run, no project file changes" \
+    '[ "$(cat "$G165_U/.claude/bin/apd")" = "$G165_SC0" ] && [ "$(_snap165 "$G165_U")" = "$G165_S0" ] && [ "$(tr -d "[:space:]" < "$G165_U/.claude/.apd-version")" = 99.0.0 ]'
+_c165 "… and the model is told once: this session runs $G165_V, the project was set up by 99.0.0, ask the user to start a new session (init's own NOTE not repeated)" \
+    'echo "$G165_OUT" | grep -qF "this session runs APD $G165_V; the project was set up by APD 99.0.0" && echo "$G165_OUT" | grep -q "start a new session" && ! echo "$G165_OUT" | grep -q "init --quick changed nothing"'
+G165_OUT=$(_ss165 "$G165_U" --startup)
+_c165 "the same on a session's start (--startup): left as it is, the warning given" \
+    '[ "$(cat "$G165_U/.claude/bin/apd")" = "$G165_SC0" ] && [ "$(_snap165 "$G165_U")" = "$G165_S0" ] && echo "$G165_OUT" | grep -q "start a new session"'
+G165_W=$(_proj165 w 99.0.0); rm -rf "$G165_W/.claude/bin"
+_ss165 "$G165_W" >/dev/null
+_c165 "an older session in a project with NO shortcut still creates one (to its own plugin) — the apd command must exist" \
+    'grep -qF "exec bash \"$APD_PLUGIN_ROOT/bin/apd\"" "$G165_W/.claude/bin/apd"'
+G165_X=$(_proj165 x ""); mkdir -p "$G165_X/.claude/bin"; _sc165 "$G165_X" "$G165_T/older-cache/8.1.3"
+G165_OUT=$(_ss165 "$G165_X")
+_c165 "a session NOT older than the project: a shortcut to another plugin is pointed at this one, no warning (the upgrade path)" \
+    'grep -qF "exec bash \"$APD_PLUGIN_ROOT/bin/apd\"" "$G165_X/.claude/bin/apd" && ! echo "$G165_OUT" | grep -q "start a new session"'
+
+# ---- 7. the spinoff's prose names the source the caller gave
+# _so165 <name> [adversarial summary] — a run whose code review is closed
+_so165() {
+    local d="$G165_T/$1"
+    mkdir -p "$d/.apd/pipeline" "$d/.claude/memory"
+    printf 'PROJECT_NAME=g165\n' > "$d/.apd/config"
+    printf '## Task\n**Acceptance criteria:**\n- R1: x\n' > "$d/.apd/pipeline/spec-card.md"
+    printf '%s|%s|Task 165\n' "$G165_RUN" "2026-12-08 10:00:00" > "$d/.apd/pipeline/spec.done"
+    : > "$d/.apd/pipeline/reviewer.done"
+    [ -n "${2:-}" ] && printf '%s\n' "$2" > "$d/.apd/pipeline/.adversarial-summary"
+    printf '%s' "$d"
+}
+_blk165() { awk -v f="finding #$2" 'index($0, "## ") == 1 { p = (substr($0, length($0) - length(f) + 1) == f) } p' "$1/.claude/memory/deferred-tasks.md"; }
+_src165() { _blk165 "$1" "$2" | grep '^\*\*Source:\*\*'; }
+_led165() { awk -F'|' -v f="fid=$2" '$3 == "open" && index($5, f) { n = split($5, w, " "); for (i = 1; i <= n; i++) if (w[i] ~ /^src=/) print substr(w[i], 5) }' "$1/.claude/memory/seeds.log"; }
+G165_Y=$(_so165 y)
+for G165_P in "Y-ADV adv" "Y-SUP sup" "Y-CR cr" "Y-NONE -"; do
+    set -- $G165_P; [ "$2" = - ] && set -- "$1"
+    _pa165 "$G165_Y" spinoff-finding "$1" "reason $1" minor ${2:+"$2"} >/dev/null 2>&1
+done
+_c165 "only the code review on record, source adv: the prose says adversarial review (it said code review), as the ledger does" \
+    '[ "$(_src165 "$G165_Y" Y-ADV)" = "**Source:** adversarial review" ] && [ "$(_led165 "$G165_Y" Y-ADV)" = adv ]'
+_c165 "… source sup: the prose says supervision" \
+    '[ "$(_src165 "$G165_Y" Y-SUP)" = "**Source:** supervision" ] && [ "$(_led165 "$G165_Y" Y-SUP)" = sup ]'
+_c165 "… source cr, or none given: the code-review wording as before" \
+    '[ "$(_src165 "$G165_Y" Y-CR)" = "**Source:** code review (closed; no adversarial or supervision pass on record yet)" ] && [ "$(_src165 "$G165_Y" Y-NONE)" = "**Source:** code review (closed; no adversarial or supervision pass on record yet)" ] && [ "$(_led165 "$G165_Y" Y-NONE)" = cr ]'
+G165_Z=$(_so165 z "ADVERSARIAL:3:1:2")
+_pa165 "$G165_Z" spinoff-finding Z-CR "reason" minor cr >/dev/null 2>&1
+_pa165 "$G165_Z" spinoff-finding Z-NONE "reason" minor >/dev/null 2>&1
+_c165 "an adversarial summary on record and source cr: the prose says code review (it said nothing); none given: no Source line, as before" \
+    '[ "$(_src165 "$G165_Z" Z-CR)" = "**Source:** code review" ] && [ -z "$(_src165 "$G165_Z" Z-NONE)" ] && _blk165 "$G165_Z" Z-CR | grep -qxF "**Source adversarial:** ADVERSARIAL:3:1:2"'
+
+# ---- 8. text
+_c165 "SPEC names the plain-form rule with the commit's repository, the stale-session rule and §165" \
+    'grep -q "Locked by §165" "$REPO_ROOT/docs/SPEC.md" && grep -q "_apd_project_ahead" "$REPO_ROOT/docs/SPEC.md" && grep -q -- "--cwd" "$REPO_ROOT/docs/SPEC.md"'
+_c165 "the changed scripts parse under bash and /bin/bash" \
+    'G165_R0=0; for G165_SH in bash /bin/bash; do for G165_FN in lib/resolve-project.sh core/apd-init core/session-start core/pipeline-post-commit adapter/cc/pipeline-post-commit core/pipeline-advance; do "$G165_SH" -n "$APD_PLUGIN_ROOT/bin/$G165_FN" 2>/dev/null || G165_R0=1; done; done; [ "$G165_R0" = 0 ]'
+rm -rf "$G165_T"
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

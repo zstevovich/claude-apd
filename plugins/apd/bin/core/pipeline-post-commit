@@ -7,18 +7,23 @@
 #   passes without the pipeline. PostToolUse executes only AFTER the tool runs
 #   successfully — if the commit fails, the hook is not triggered.
 #
-# Interface: --command <cmd>
+# Interface: --command <cmd> [--cwd <dir the command ran in>]
 
 source "$(dirname "$0")/../lib/resolve-project.sh"
 [ "$APD_ACTIVE" = false ] && exit 0
 
 COMMAND=""
+CMD_CWD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --command) COMMAND="$2"; shift 2 ;;
+    --cwd) CMD_CWD="${2:-}"; shift 2 ;;
     *) shift ;;
   esac
 done
+# The directory the command ran in: the hook payload's cwd (the adapter passes
+# it), or where this process was started.
+CMD_CWD="${CMD_CWD:-$PWD}"
 
 if [ -z "$COMMAND" ]; then
   exit 0
@@ -45,16 +50,28 @@ fi
 if [ "$_signed_commit" = true ]; then
   # Check if pipeline exists (it may already be reset)
   if [ -d "$PIPELINE_DIR" ] && ls "$PIPELINE_DIR"/*.done &>/dev/null 2>&1; then
-    # The plain form — the marker first, then `git commit` — resets as it
-    # always did. The forms this script used to miss (the commit behind another
-    # command, `git -C dir commit`) reset when a commit landed in THIS project:
-    # with HEAD still where the verifier step recorded it the commit failed or
-    # went into another repository, and the pipeline is kept, as it was before.
+    # A signed commit resets when a commit landed in THIS project: with HEAD
+    # still where the verifier step recorded it the commit failed or went into
+    # another repository, and the pipeline is kept. One exception, kept since
+    # v8.0.1: the plain form (the marker first, then `git commit`) run from
+    # inside ANOTHER repository — a nested one — went there, the project's HEAD
+    # cannot show it, and it resets as it always did.
+    # v8.2.1: the plain form run in the project's own repository is judged by
+    # HEAD too. It used to reset regardless, and a failed commit whose call still
+    # exited 0 (`… git commit -F <missing file> 2>&1 | tail -4; git log; git
+    # status`, efiskalizacija 2026-12-08) ended a finished run with its work
+    # uncommitted; the gate then refused the real commit.
     _plain=false
     echo "$COMMAND" | grep -qE "^[[:space:]]*APD_ORCHESTRATOR_COMMIT=1[[:space:]]+" \
       && echo "$COMMAND" | grep -qiE "git[[:space:]]+commit" && _plain=true
+    _here=true
+    if [ "$_plain" = true ]; then
+      _top_cmd=$(git -C "$CMD_CWD" rev-parse --show-toplevel 2>/dev/null)
+      _top_proj=$(git -C "$PROJECT_DIR" rev-parse --show-toplevel 2>/dev/null)
+      [ "$_top_cmd" = "$_top_proj" ] || _here=false
+    fi
     _was=$(_vt_recorded_head)
-    if [ "$_plain" = false ] && [ -n "$_was" ] && [ "$_was" = "$(_vt_head)" ]; then
+    if [ "$_here" = true ] && [ -n "$_was" ] && [ "$_was" = "$(_vt_head)" ]; then
       echo "Pipeline kept: HEAD did not move, no commit landed in this project." >&2
       exit 0
     fi

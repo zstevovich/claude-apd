@@ -36,6 +36,23 @@ fi
 QUICK=false
 [ "${1:-}" = "--quick" ] && QUICK=true
 
+# v8.2.1 — the run session-start makes (--quick) never sets the project back to
+# an older APD. A session started before a plugin update ran this at its next
+# compaction and rewrote .apd-version, APD_VERSION and the copied files to its
+# own, older version; the newer session set them forward again at its own —
+# measured on efiskalizacija, 2026-12-08, four times in a day. The full `apd
+# init` (no --quick) still proceeds: that is how an older APD installed on
+# purpose takes the project over.
+if [ "$QUICK" = true ]; then
+    _AHEAD=$(_apd_project_ahead)
+    if [ -n "$_AHEAD" ]; then
+        echo "  NOTE: this project was set up by APD $_AHEAD and this plugin is $APD_VER — init --quick changed nothing."
+        echo "        A session started before the update: start a new session. An older APD installed on purpose:"
+        echo "        run its full init once — bash \"$APD_PLUGIN_ROOT/bin/apd\" init"
+        exit 0
+    fi
+fi
+
 # --- Eager version sync ---
 # Plugin upgrade leaves $CLAUDE_DIR/.apd-version stale until the per-MODE path
 # rewrites it. session-start reads it for the banner, and the per-MODE write

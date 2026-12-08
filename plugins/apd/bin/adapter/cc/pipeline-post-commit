@@ -13,5 +13,8 @@ fi
 
 INPUT=$(cat)
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
+# v8.2.1: the directory the command ran in — the core judges a signed commit by
+# the HEAD of that repository's project
+CMD_CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 
-exec "$CORE_DIR/pipeline-post-commit" --command "$COMMAND" "$@"
+exec "$CORE_DIR/pipeline-post-commit" --command "$COMMAND" ${CMD_CWD:+--cwd "$CMD_CWD"} "$@"

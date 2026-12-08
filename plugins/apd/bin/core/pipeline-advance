@@ -2779,7 +2779,16 @@ EOF
             echo "**Status:** deferred (accepted, not fixed in this run)"
             echo "**Severity:** $FSEV (scale $FSCALE)"
             echo "**Source task:** $SRC_TASK"
-            [ -n "$SO_REVIEW_ONLY" ] && echo "**Source:** code review (closed; no adversarial or supervision pass on record yet)"
+            # v8.2.1: the review the caller named, as the ledger records it — an
+            # adversarial finding spun off before its summary was written read
+            # "code review" here while the ledger said src=adv
+            case "$FSRC" in
+                adv) echo "**Source:** adversarial review" ;;
+                sup) echo "**Source:** supervision" ;;
+                cr)  if [ -n "$SO_REVIEW_ONLY" ]; then echo "**Source:** code review (closed; no adversarial or supervision pass on record yet)"
+                     else echo "**Source:** code review"; fi ;;
+                *)   [ -n "$SO_REVIEW_ONLY" ] && echo "**Source:** code review (closed; no adversarial or supervision pass on record yet)" ;;
+            esac
             echo "**Source adversarial:** ${ADV_LINE:-n/a}"
             [ -n "$SUP_LINE" ] && echo "**Source supervision:** $SUP_LINE"
             echo "**Finding id:** $FID"
