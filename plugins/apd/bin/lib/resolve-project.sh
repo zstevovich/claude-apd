@@ -43,9 +43,33 @@ _apd_version_newer() {
         exit 1 }'
 }
 
+# v8.2.1 — _apd_installed_at_least V: true when a plugin of version V or newer
+# is installed beside this one in a plugin cache — Claude Code keeps every
+# version as <cache>/<marketplace>/<plugin>/<version>/plugins/apd, Codex as
+# <cache>/<marketplace>/<plugin>/<version>. Only a path inside a plugin cache
+# counts (a dev checkout never does): the Bash guard refuses every write there,
+# so the project cannot plant one; the plugin must have an executable bin/apd.
+_apd_installed_at_least() {
+    local want="$1" base sub d v
+    case "$APD_PLUGIN_ROOT" in
+        */plugins/apd) base=$(dirname "$(dirname "$(dirname "$APD_PLUGIN_ROOT")")"); sub=/plugins/apd ;;
+        *) base=$(dirname "$APD_PLUGIN_ROOT"); sub= ;;
+    esac
+    case "$base/" in */plugins/cache/*) ;; *) return 1 ;; esac
+    for d in "$base"/*"$sub"; do
+        [ -x "$d/bin/apd" ] && [ -f "$d/VERSION" ] || continue
+        v=$(tr -d '[:space:]' < "$d/VERSION" 2>/dev/null)
+        { [ "$v" = "$want" ] || _apd_version_newer "$v" "$want"; } && return 0
+    done
+    return 1
+}
+
 # v8.2.1 — _apd_project_ahead: prints the version of APD that last set this
-# project up when it is newer than this plugin (nothing otherwise). Read from
-# what init writes: .claude/.apd-version and the config's APD_VERSION.
+# project up when it is newer than this plugin AND a plugin that new is really
+# installed beside this one (nothing otherwise). The version is read from what
+# init writes: .claude/.apd-version and the config's APD_VERSION — files anyone
+# who writes the project can edit, so they alone never decide (security review
+# of fc3319b: a planted 99.0.0 would have switched every init repair off).
 # Two sessions on one project across a plugin update — the one started before
 # the update still runs the old plugin, and its session start (a compaction, a
 # resume) used to point the project back at it. Callers that change the project
@@ -61,7 +85,8 @@ _apd_project_ahead() {
         _apd_version_newer "$v" "${APD_VERSION:-}" || continue
         if [ -z "$best" ] || _apd_version_newer "$v" "$best"; then best=$v; fi
     done
-    printf '%s' "$best"
+    [ -n "$best" ] && _apd_installed_at_least "$best" && printf '%s' "$best"
+    return 0
 }
 
 # --- Plugin root ---

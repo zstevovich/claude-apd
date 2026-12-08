@@ -16,5 +16,7 @@ COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
 # v8.2.1: the directory the command ran in — the core judges a signed commit by
 # the HEAD of that repository's project
 CMD_CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
+# a call run in the background is judged when it starts, before its commit runs
+CMD_BG=$(echo "$INPUT" | jq -r 'if .tool_input.run_in_background == true then "y" else empty end' 2>/dev/null)
 
-exec "$CORE_DIR/pipeline-post-commit" --command "$COMMAND" ${CMD_CWD:+--cwd "$CMD_CWD"} "$@"
+exec "$CORE_DIR/pipeline-post-commit" --command "$COMMAND" ${CMD_CWD:+--cwd "$CMD_CWD"} ${CMD_BG:+--background} "$@"

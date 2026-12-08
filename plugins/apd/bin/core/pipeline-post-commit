@@ -7,17 +7,19 @@
 #   passes without the pipeline. PostToolUse executes only AFTER the tool runs
 #   successfully — if the commit fails, the hook is not triggered.
 #
-# Interface: --command <cmd> [--cwd <dir the command ran in>]
+# Interface: --command <cmd> [--cwd <dir the command ran in>] [--background]
 
 source "$(dirname "$0")/../lib/resolve-project.sh"
 [ "$APD_ACTIVE" = false ] && exit 0
 
 COMMAND=""
 CMD_CWD=""
+BACKGROUND=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --command) COMMAND="$2"; shift 2 ;;
     --cwd) CMD_CWD="${2:-}"; shift 2 ;;
+    --background) BACKGROUND=true; shift ;;
     *) shift ;;
   esac
 done
@@ -37,6 +39,26 @@ fi
 # text test below decides.
 source "$(dirname "$0")/../lib/apd-guard.sh"
 source "$(dirname "$0")/../lib/verified-tree.sh"
+source "$(dirname "$0")/../lib/portable.sh"
+
+# _pc_commit_since_record — true when a commit may have landed in the project
+# since the verifier step recorded its HEAD, though HEAD is back where it was:
+# `APD_ORCHESTRATOR_COMMIT=1 git commit -m x && git checkout -q main` from a
+# task branch (audit-821 F1, also the non-plain forms since v8.0.1). HEAD's
+# reflog holds a `commit…` entry for every commit made on HEAD; one dated after
+# the second the record was written is such a commit. A reflog that cannot be
+# read cannot rule one out: true, and the pipeline resets. Stated: git dates the
+# entry by GIT_COMMITTER_DATE, so a commit back-dated past the record is not seen.
+_pc_commit_since_record() {
+  local t log
+  t=$(_file_mtime "$(_vt_file)")
+  log=$(git -C "$PROJECT_DIR" log -g -n 1000 --date=unix --format='%gd %gs' HEAD 2>/dev/null)
+  [ -n "$log" ] || return 0
+  printf '%s\n' "$log" | awk -v t="$t" '
+    { s = $1; sub(/^[^{]*[{]/, "", s); sub(/[}]$/, "", s)
+      if (s ~ /^[0-9]+$/ && s + 0 > t + 0 && $2 ~ /^commit/) { f = 1; exit } }
+    END { exit f ? 0 : 1 }'
+}
 _signed_commit=false
 _bin=$(_apd_guard_bin)
 if [ -x "$_bin" ]; then
@@ -64,14 +86,24 @@ if [ "$_signed_commit" = true ]; then
     _plain=false
     echo "$COMMAND" | grep -qE "^[[:space:]]*APD_ORCHESTRATOR_COMMIT=1[[:space:]]+" \
       && echo "$COMMAND" | grep -qiE "git[[:space:]]+commit" && _plain=true
+    # The plain form counts as run here only when the directory it ran in is
+    # in the project's repository AND the command changes no directory: the
+    # payload's cwd is where the call ended, and `cd vendor/sdk` then
+    # `APD_ORCHESTRATOR_COMMIT=1 git commit` then `cd ../..` in one call
+    # committed into the nested repository from a cwd that ends in the project
+    # (audit-821 F2).
     _here=true
     if [ "$_plain" = true ]; then
       _top_cmd=$(git -C "$CMD_CWD" rev-parse --show-toplevel 2>/dev/null)
       _top_proj=$(git -C "$PROJECT_DIR" rev-parse --show-toplevel 2>/dev/null)
       [ "$_top_cmd" = "$_top_proj" ] || _here=false
+      printf '%s\n' "$COMMAND" | grep -qE '(^|[^[:alnum:]_.-])(cd|pushd|popd)([^[:alnum:]_.-]|$)' && _here=false
     fi
+    # A call run in the background is judged when it starts: its commit has not
+    # run yet, so the hook cannot tell — reset, as v8.2.0 did for the plain form.
+    [ "$BACKGROUND" = true ] && _here=false
     _was=$(_vt_recorded_head)
-    if [ "$_here" = true ] && [ -n "$_was" ] && [ "$_was" = "$(_vt_head)" ]; then
+    if [ "$_here" = true ] && [ -n "$_was" ] && [ "$_was" = "$(_vt_head)" ] && ! _pc_commit_since_record; then
       echo "Pipeline kept: HEAD did not move, no commit landed in this project." >&2
       exit 0
     fi

@@ -324,6 +324,7 @@ echo "       apd pipeline|doctor|verify|trace|init|gh|test"
 echo ""
 
 if [ -n "$_SS_AHEAD" ]; then
+    [ -d "$MEMORY_DIR" ] && echo "$(date +"%Y-%m-%d %H:%M:%S")|$(_audit_type INFO)|orchestrator|older-session|plugin=$APD_VERSION project=$_SS_AHEAD" >> "$MEMORY_DIR/guard-audit.log" 2>/dev/null
     echo "  WARNING: this session runs APD $APD_VERSION; the project was set up by APD $_SS_AHEAD (a newer plugin was"
     echo "           installed after this session started). This session's hooks are $APD_VERSION while the apd command"
     echo "           is the newer one; it leaves the project's files as they are. Ask the user to start a new session"

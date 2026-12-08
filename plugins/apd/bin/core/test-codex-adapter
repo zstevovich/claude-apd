@@ -22107,6 +22107,7 @@ G165_PC="$APD_PLUGIN_ROOT/bin/core/pipeline-post-commit"
 G165_PCA="$APD_PLUGIN_ROOT/bin/adapter/cc/pipeline-post-commit"
 G165_INIT="$APD_PLUGIN_ROOT/bin/core/apd-init"
 G165_SS="$APD_PLUGIN_ROOT/bin/core/session-start"
+G165_APD="$APD_PLUGIN_ROOT"
 G165_V=$(tr -d '[:space:]' < "$APD_PLUGIN_ROOT/VERSION")
 G165_RUN=1796100000
 G165_CMD='APD_ORCHESTRATOR_COMMIT=1 git commit -m g165'
@@ -22122,18 +22123,22 @@ _mk165() {
     printf 'PROJECT_NAME=g165\n' > "$d/.apd/config"
     printf '.apd/pipeline/\n.claude/memory/\n' > "$d/.gitignore"
     printf 'a\n' > "$d/src/a.txt"
-    git init -q "$d" && _git165 "$d" add -A && _git165 "$d" commit -q -m base
+    git init -q "$d" && _git165 "$d" add -A
+    # G165_OLD=1: the base commit dated 2001 (its reflog entry with it), the record dated 2020 — every
+    # entry the row makes afterwards is after the record, whatever the second
+    if [ -n "${G165_OLD:-}" ]; then GIT_COMMITTER_DATE='2001-01-01T00:00:00 +0000' _git165 "$d" commit -q -m base; else _git165 "$d" commit -q -m base; fi
     printf '## Task\n**Acceptance criteria:**\n- R1: x\n%s\n' "${2:-}" > "$p/spec-card.md"
     shasum -a 256 "$p/spec-card.md" | cut -d' ' -f1 > "$p/.spec-hash"
     printf '%s|%s|Task 165\n' "$G165_RUN" "2026-12-08 10:00:00" > "$p/spec.done"
     : > "$p/builder.done"; : > "$p/reviewer.done"; : > "$p/verifier.done"
     printf '%s|%s|%s.%s|s1\n' "$G165_RUN" "2026-12-08 11:00:00" "$(git -C "$d" rev-parse HEAD)" 4b825dc642cb6eb9a060e54bf8d69288fbee4904 > "$p/verified-tree.done"
+    [ -n "${G165_OLD:-}" ] && TZ=UTC touch -t 202001010000.00 "$p/verified-tree.done"
     printf '%s' "$d"
 }
 # _pc165 <project> <command> [cwd] [--cwd value] — the core hook, run from <cwd> (default: the project)
 _pc165() { local d="$1" c="$2" w="${3:-$1}"; shift 3 2>/dev/null || shift $#; ( cd "$w" && APD_PROJECT_DIR="$d" bash "$G165_PC" --command "$c" "$@" > "$d.pc" 2>&1 ); }
 # _pca165 <project> <command> <payload cwd> <process cwd> — the Claude Code adapter with the payload it sends
-_pca165() { ( cd "$4" && jq -cn --arg c "$2" --arg w "$3" '{hook_event_name:"PostToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$w}' | APD_PROJECT_DIR="$1" bash "$G165_PCA" > "$1.pc" 2>&1 ); }
+_pca165() { ( cd "$4" && jq -cn --arg c "$2" --arg w "$3" --argjson b "${5:-false}" '{hook_event_name:"PostToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:$b},cwd:$w}' | APD_PROJECT_DIR="$1" bash "$G165_PCA" > "$1.pc" 2>&1 ); }
 _kept165() { [ -f "$1/.apd/pipeline/verifier.done" ] && [ -f "$1/.apd/pipeline/spec-card.md" ]; }
 _gone165() { ! ls "$1/.apd/pipeline"/*.done >/dev/null 2>&1; }
 _ends165() { cat "$1/.claude/memory/pipeline-events.log" 2>/dev/null | grep -c '|run-end|' | tr -d ' '; }
@@ -22183,13 +22188,51 @@ _pc165 "$G165_H2" "$G165_CMD"
 _c165 "a project outside git (no HEAD, no record): the plain form resets as before" \
     '_gone165 "$G165_H2"'
 G165_I=$(_mk165 i)
-_pc165 "$G165_I" "$G165_CMD" "$G165_T" --cwd "$G165_T/no-such-dir"
-_c165 "a --cwd/process directory that is not a git repository: the plain form resets as before (no repository to compare)" \
+_pc165 "$G165_I" "$G165_CMD" "$G165_I" --cwd "$G165_T/no-such-dir"
+_c165 "a --cwd that is not a git repository (the hook process in the project): the plain form resets as before (no repository to compare)" \
     '_gone165 "$G165_I"'
 G165_J=$(_mk165 j)
 _pc165 "$G165_J" "git status --short && $G165_CMD"
 _c165 "the signed commit behind another command, HEAD unmoved: kept, as since v8.0.1" \
     '_kept165 "$G165_J"'
+G165_J2=$(_mk165 j2)
+_pc165 "$G165_J2" "cd vendor/sdk && $G165_CMD"
+_c165 "… also behind a cd (the directory-change rule is the plain form's only): kept, as since v8.0.1" \
+    '_kept165 "$G165_J2"'
+
+# ---- 2b. HEAD back where it was is not proof (audit-821)
+# _land165 <project> — what `<commit> && git checkout -q -` does: a commit lands on a task branch, HEAD goes back
+_land165() { _git165 "$1" checkout -q -b feat && printf 'x\n' >> "$1/src/a.txt" && _git165 "$1" commit -q -am x && _git165 "$1" checkout -q -; }
+G165_L1=$(G165_OLD=1 _mk165 l1); _land165 "$G165_L1"
+_pc165 "$G165_L1" "$G165_CMD && git checkout -q -"
+G165_L2=$(G165_OLD=1 _mk165 l2); _land165 "$G165_L2"
+_pc165 "$G165_L2" "git add src && $G165_CMD && git checkout -q -"
+_c165 "a commit that landed on a branch with HEAD back on the verified commit in the same call: reset — the plain form, and the form behind another command (kept since v8.0.1)" \
+    '[ "$(git -C "$G165_L1" rev-parse HEAD)" = "$(git -C "$G165_L1" rev-parse HEAD@{3})" ] && _gone165 "$G165_L1" && _gone165 "$G165_L2"'
+G165_L3=$(G165_OLD=1 _mk165 l3); _git165 "$G165_L3" checkout -q -b other && _git165 "$G165_L3" checkout -q -
+_pc165 "$G165_L3" "$G165_FAILCMD"
+_c165 "… a failed commit after HEAD went away and back (checkout entries, no commit entry after the record): kept" \
+    '_kept165 "$G165_L3"'
+G165_L4=$(G165_OLD=1 _mk165 l4); TZ=UTC touch -t 200101010000.00 "$G165_L4/.apd/pipeline/verified-tree.done"
+_pc165 "$G165_L4" "$G165_FAILCMD"
+_c165 "… a commit entry dated the very second the record was written is not after it: kept" \
+    '_kept165 "$G165_L4"'
+G165_L5=$(_mk165 l5); rm -rf "$G165_L5/.git/logs"
+_pc165 "$G165_L5" "$G165_FAILCMD"
+_c165 "a HEAD reflog that cannot be read rules nothing out: the failed commit resets, as in v8.2.0" \
+    '_gone165 "$G165_L5"'
+G165_M1=$(_mk165 m1); _pc165 "$G165_M1" "cd vendor/sdk
+$G165_CMD
+cd ../.." "$G165_M1"
+G165_M2=$(_mk165 m2); _pc165 "$G165_M2" "$G165_CMD && cd ../.." "$G165_M2"
+G165_M3=$(_mk165 m3); _pc165 "$G165_M3" "$G165_CMD; pushd /tmp" "$G165_M3"
+_c165 "the plain form in a call that changes directory (cd into a nested repository and back, cd after the commit, pushd): reset as before — the payload cwd is where the call ended" \
+    '_gone165 "$G165_M1" && _gone165 "$G165_M2" && _gone165 "$G165_M3"'
+G165_BG=$(_mk165 bg); _pca165 "$G165_BG" "$G165_FAILCMD" "$G165_BG" "$G165_BG" true
+G165_BG2=$(_mk165 bg2); _pca165 "$G165_BG2" "git status --short && $G165_CMD" "$G165_BG2" "$G165_BG2" true
+G165_BG3=$(_mk165 bg3); _pca165 "$G165_BG3" "$G165_FAILCMD" "$G165_BG3" "$G165_BG3" false
+_c165 "a call run in the background (judged when it starts, before its commit runs): reset — plain form and the form behind another command; run_in_background false: kept" \
+    '_gone165 "$G165_BG" && _gone165 "$G165_BG2" && _kept165 "$G165_BG3"'
 
 # ---- 3. the seed the run closes waits for the commit that lands
 G165_K=$(_mk165 k "**Closes:** S-0001")
@@ -22216,6 +22259,30 @@ _c165 "_apd_version_newer: dotted numbers compared part by part (8.10 > 8.9, 8.2
 [ -n "$G165_VT" ] && echo "      differs:$G165_VT"
 
 # ---- 5. an automatic init never moves the project back
+# A plugin cache as Claude Code keeps it, every version beside the others: this
+# plugin is linked in as "cur", others are installed beside it. "Set up by a newer
+# APD" counts only when such a plugin is really there (security review of
+# fc3319b: the version files are the project's, anyone who writes it can plant
+# 99.0.0).
+# _lay165 <dir> <sub> <entry>... — cur (this plugin) + <name>:<VERSION>:<x|-> beside it; prints cur's plugin root
+_lay165() {
+    local c="$1" sub="$2" e n v x; shift 2
+    mkdir -p "$(dirname "$c/cur$sub")" && ln -s "$APD_PLUGIN_ROOT" "$c/cur$sub"
+    for e in "$@"; do
+        n=${e%%:*}; v=${e#*:}; x=${v#*:}; v=${v%%:*}
+        mkdir -p "$c/$n$sub/bin"; printf '%s\n' "$v" > "$c/$n$sub/VERSION"
+        printf '#!/bin/bash\n' > "$c/$n$sub/bin/apd"; [ "$x" = x ] && chmod +x "$c/$n$sub/bin/apd"
+    done
+    printf '%s' "$c/cur$sub"
+}
+G165_CA=$(_lay165 "$G165_T/ca/.claude/plugins/cache/mk/claude-apd" /plugins/apd "99.0.0:99.0.0:x")
+G165_CB=$(_lay165 "$G165_T/cb/.claude/plugins/cache/mk/claude-apd" /plugins/apd)
+G165_CC=$(_lay165 "$G165_T/cc/.claude/plugins/cache/mk/claude-apd" /plugins/apd "98.0.0:98.0.0:x" "99.0.0:99.0.0:-")
+G165_CD=$(_lay165 "$G165_T/cd/.claude/plugins/cache/mk/claude-apd" /plugins/apd "99.1.0:99.1.0:x")
+G165_CX=$(_lay165 "$G165_T/cx/.codex/plugins/cache/codex-apd/apd" "" "99.0.0:99.0.0:x")
+G165_DV=$(_lay165 "$G165_T/dv/Projects" /plugins/apd "99.0.0:99.0.0:x")
+# _init165 <project> <plugin root> [args] — init run from that plugin (as Claude Code or Codex would, through its own path)
+_init165() { ( cd "$1" && env -u CLAUDE_PLUGIN_ROOT APD_PROJECT_DIR="$1" bash "$2/bin/core/apd-init" "${@:3}" 2>&1 ); }
 # _proj165 <name> <project version> — an APD project as init leaves it, then marked as set up by <version>
 _proj165() {
     local d="$G165_T/$1"
@@ -22231,59 +22298,80 @@ _proj165() {
 }
 _snap165() { ( cd "$1" && find . -type f ! -path './.apd/pipeline/*' ! -path './.claude/memory/*' -print | LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$(shasum -a 256 "$f" | cut -c1-16)" "$f"; done ); }
 _cfgv165() { grep '^APD_VERSION=' "$1/.apd/config" | cut -d= -f2-; }
+_mark165() { tr -d '[:space:]' < "$1/.claude/.apd-version"; }
+_up165() { [ "$(_mark165 "$1")" = "$G165_V" ] && [ "$(_cfgv165 "$1")" = "$G165_V" ]; }
 G165_N=$(_proj165 n 99.0.0)
 G165_S0=$(_snap165 "$G165_N")
-G165_OUT=$( cd "$G165_N" && APD_PROJECT_DIR="$G165_N" bash "$G165_INIT" --quick 2>&1 ); G165_RC=$?
-_c165 "apd-init --quick in a project set up by a newer APD (99.0.0): exit 0, not one file changed, a NOTE names both versions and how to proceed" \
+G165_OUT=$(_init165 "$G165_N" "$G165_CA" --quick); G165_RC=$?
+_c165 "apd-init --quick in a project set up by a newer APD (99.0.0) that is installed beside this plugin: exit 0, not one file changed, a NOTE names both versions and how to proceed" \
     '[ "$G165_RC" = 0 ] && [ "$(_snap165 "$G165_N")" = "$G165_S0" ] && echo "$G165_OUT" | grep -qF "set up by APD 99.0.0" && echo "$G165_OUT" | grep -qF "this plugin is $G165_V" && echo "$G165_OUT" | grep -q "start a new session"'
 G165_O=$(_proj165 o 99.0.0); rm -f "$G165_O/.claude/.apd-version"; G165_S0=$(_snap165 "$G165_O")
-( cd "$G165_O" && APD_PROJECT_DIR="$G165_O" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+_init165 "$G165_O" "$G165_CA" --quick >/dev/null
 _c165 "… the same when only the config's APD_VERSION is newer (the marker init writes in every runtime): nothing changed, no .apd-version written" \
     '[ "$(_snap165 "$G165_O")" = "$G165_S0" ] && [ ! -e "$G165_O/.claude/.apd-version" ]'
 G165_P=$(_proj165 p 99.0.0); awk -v v="$G165_V" '/^APD_VERSION=/ { print "APD_VERSION=" v; next } { print }' "$G165_P/.apd/config" > "$G165_P/.apd/config.t" && mv "$G165_P/.apd/config.t" "$G165_P/.apd/config"
 G165_S0=$(_snap165 "$G165_P")
-( cd "$G165_P" && APD_PROJECT_DIR="$G165_P" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+_init165 "$G165_P" "$G165_CA" --quick >/dev/null
 _c165 "… and when only .claude/.apd-version is newer (init --quick sets it first, the config only in update mode): nothing changed" \
-    '[ "$(_snap165 "$G165_P")" = "$G165_S0" ] && [ "$(tr -d "[:space:]" < "$G165_P/.claude/.apd-version")" = 99.0.0 ]'
+    '[ "$(_snap165 "$G165_P")" = "$G165_S0" ] && [ "$(_mark165 "$G165_P")" = 99.0.0 ]'
 G165_PV=""
 for G165_PP in "98.0.0 99.0.0" "99.0.0 98.0.0"; do
     set -- $G165_PP; G165_D2=$(_proj165 "pv-$1" ""); printf '%s\n' "$1" > "$G165_D2/.claude/.apd-version"
     awk -v v="$2" '/^APD_VERSION=/ { print "APD_VERSION=" v; f = 1; next } { print } END { if (!f) print "APD_VERSION=" v }' "$G165_D2/.apd/config" > "$G165_D2/.apd/config.t" && mv "$G165_D2/.apd/config.t" "$G165_D2/.apd/config"
-    G165_PV="$G165_PV $( cd "$G165_D2" && APD_PROJECT_DIR="$G165_D2" bash "$G165_INIT" --quick 2>&1 | grep -o "set up by APD [0-9.]*" )"
+    G165_PV="$G165_PV $( _init165 "$G165_D2" "$G165_CA" --quick | grep -o "set up by APD [0-9.]*" )"
 done
 _c165 "the NOTE names the newer of the two records, whichever holds it" \
     '[ "$G165_PV" = " set up by APD 99.0.0 set up by APD 99.0.0" ]'
-G165_Q=$(_proj165 q 1.0.0)
-( cd "$G165_Q" && APD_PROJECT_DIR="$G165_Q" bash "$G165_INIT" --quick >/dev/null 2>&1 )
+G165_ND=$(_proj165 nd 99.0.0); _init165 "$G165_ND" "$G165_CD" --quick >/dev/null
+G165_NX=$(_proj165 nx 99.0.0); _init165 "$G165_NX" "$G165_CX" --quick >/dev/null
+_c165 "a plugin NEWER than the project's record installed beside (99.1.0), and the Codex cache layout (<version>/ holds bin/): nothing changed in either" \
+    '[ "$(_mark165 "$G165_ND")" = 99.0.0 ] && [ "$(_cfgv165 "$G165_ND")" = 99.0.0 ] && [ "$(_mark165 "$G165_NX")" = 99.0.0 ] && [ "$(_cfgv165 "$G165_NX")" = 99.0.0 ]'
+G165_F1=$(_proj165 f1 99.0.0); _init165 "$G165_F1" "$G165_CB" --quick >/dev/null
+G165_F2=$(_proj165 f2 99.0.0); _init165 "$G165_F2" "$G165_APD" --quick >/dev/null
+_c165 "a planted 99.0.0 with no such plugin installed: init --quick repairs the project as before and brings it to this plugin — from the cache and from a dev checkout" \
+    '_up165 "$G165_F1" && _up165 "$G165_F2"'
+G165_F3=$(_proj165 f3 99.0.0); _init165 "$G165_F3" "$G165_CC" --quick >/dev/null
+_c165 "… also when only an older plugin (98.0.0) is installed, or a 99.0.0 whose bin/apd is not executable" \
+    '_up165 "$G165_F3"'
+G165_F4=$(_proj165 f4 99.0.0); _init165 "$G165_F4" "$G165_DV" --quick >/dev/null
+_c165 "… also when the 99.0.0 beside it is outside a plugin cache (a directory the project can write)" \
+    '_up165 "$G165_F4"'
+G165_Q=$(_proj165 q 1.0.0); _init165 "$G165_Q" "$G165_CA" --quick >/dev/null
 _c165 "a project set up by an OLDER APD: init --quick brings it up to this plugin, as before (.apd-version and APD_VERSION)" \
-    '[ "$(tr -d "[:space:]" < "$G165_Q/.claude/.apd-version")" = "$G165_V" ] && [ "$(_cfgv165 "$G165_Q")" = "$G165_V" ]'
-G165_R=$(_proj165 r 99.0.0)
-( cd "$G165_R" && APD_PROJECT_DIR="$G165_R" bash "$G165_INIT" >/dev/null 2>&1 )
+    '_up165 "$G165_Q"'
+G165_R=$(_proj165 r 99.0.0); _init165 "$G165_R" "$G165_CA" >/dev/null
 _c165 "the full init (no --quick) in a project set up by a newer APD: it proceeds — the way an older APD installed on purpose takes the project over" \
-    '[ "$(tr -d "[:space:]" < "$G165_R/.claude/.apd-version")" = "$G165_V" ] && [ "$(_cfgv165 "$G165_R")" = "$G165_V" ]'
+    '_up165 "$G165_R"'
 
 # ---- 6. session-start of a session older than the project
 mkdir -p "$G165_T/newer/bin"; printf '#!/bin/bash\necho newer\n' > "$G165_T/newer/bin/apd"; printf '99.0.0\n' > "$G165_T/newer/VERSION"
 _sc165() { printf '#!/bin/bash\n# APD — shortcut to plugin entry point\n# Auto-generated by session-start\nexec bash "%s/bin/apd" "$@"\n' "$2" > "$1/.claude/bin/apd"; chmod +x "$1/.claude/bin/apd"; }
-_ss165() { ( cd "$1" && APD_PROJECT_DIR="$1" bash "$G165_SS" "${@:2}" 2>&1 < /dev/null ); }
+# _ss165 <project> <plugin root> [args]
+_ss165() { ( cd "$1" && env -u CLAUDE_PLUGIN_ROOT APD_PROJECT_DIR="$1" bash "$2/bin/core/session-start" "${@:3}" 2>&1 < /dev/null ); }
 G165_U=$(_proj165 u 99.0.0); mkdir -p "$G165_U/.claude/bin"; _sc165 "$G165_U" "$G165_T/newer"
 G165_S0=$(_snap165 "$G165_U"); G165_SC0=$(cat "$G165_U/.claude/bin/apd")
-G165_OUT=$(_ss165 "$G165_U")
+G165_OUT=$(_ss165 "$G165_U" "$G165_CA")
 _c165 "session-start of a session older than the project (compaction): the shortcut to the newer plugin is left as it is, init does not run, no project file changes" \
-    '[ "$(cat "$G165_U/.claude/bin/apd")" = "$G165_SC0" ] && [ "$(_snap165 "$G165_U")" = "$G165_S0" ] && [ "$(tr -d "[:space:]" < "$G165_U/.claude/.apd-version")" = 99.0.0 ]'
+    '[ "$(cat "$G165_U/.claude/bin/apd")" = "$G165_SC0" ] && [ "$(_snap165 "$G165_U")" = "$G165_S0" ] && [ "$(_mark165 "$G165_U")" = 99.0.0 ]'
 _c165 "… and the model is told once: this session runs $G165_V, the project was set up by 99.0.0, ask the user to start a new session (init's own NOTE not repeated)" \
     'echo "$G165_OUT" | grep -qF "this session runs APD $G165_V; the project was set up by APD 99.0.0" && echo "$G165_OUT" | grep -q "start a new session" && ! echo "$G165_OUT" | grep -q "init --quick changed nothing"'
-G165_OUT=$(_ss165 "$G165_U" --startup)
+_c165 "… and the skip is on record: guard-audit INFO older-session with both versions" \
+    'grep -q "|INFO|orchestrator|older-session|plugin=$G165_V project=99.0.0$" "$G165_U/.claude/memory/guard-audit.log"'
+G165_OUT=$(_ss165 "$G165_U" "$G165_CA" --startup)
 _c165 "the same on a session's start (--startup): left as it is, the warning given" \
     '[ "$(cat "$G165_U/.claude/bin/apd")" = "$G165_SC0" ] && [ "$(_snap165 "$G165_U")" = "$G165_S0" ] && echo "$G165_OUT" | grep -q "start a new session"'
 G165_W=$(_proj165 w 99.0.0); rm -rf "$G165_W/.claude/bin"
-_ss165 "$G165_W" >/dev/null
+_ss165 "$G165_W" "$G165_CA" >/dev/null
 _c165 "an older session in a project with NO shortcut still creates one (to its own plugin) — the apd command must exist" \
-    'grep -qF "exec bash \"$APD_PLUGIN_ROOT/bin/apd\"" "$G165_W/.claude/bin/apd"'
+    'grep -qF "exec bash \"$G165_CA/bin/apd\"" "$G165_W/.claude/bin/apd"'
+G165_FS=$(_proj165 fs 99.0.0); mkdir -p "$G165_FS/.claude/bin"; _sc165 "$G165_FS" "$G165_T/newer"
+G165_OUT=$(_ss165 "$G165_FS" "$G165_CB")
+_c165 "a planted 99.0.0 with no such plugin installed: session-start points the shortcut at its plugin, runs init (the project brought to this plugin), no warning" \
+    'grep -qF "exec bash \"$G165_CB/bin/apd\"" "$G165_FS/.claude/bin/apd" && _up165 "$G165_FS" && ! echo "$G165_OUT" | grep -q "start a new session"'
 G165_X=$(_proj165 x ""); mkdir -p "$G165_X/.claude/bin"; _sc165 "$G165_X" "$G165_T/older-cache/8.1.3"
-G165_OUT=$(_ss165 "$G165_X")
+G165_OUT=$(_ss165 "$G165_X" "$G165_CA")
 _c165 "a session NOT older than the project: a shortcut to another plugin is pointed at this one, no warning (the upgrade path)" \
-    'grep -qF "exec bash \"$APD_PLUGIN_ROOT/bin/apd\"" "$G165_X/.claude/bin/apd" && ! echo "$G165_OUT" | grep -q "start a new session"'
+    'grep -qF "exec bash \"$G165_CA/bin/apd\"" "$G165_X/.claude/bin/apd" && ! echo "$G165_OUT" | grep -q "start a new session"'
 
 # ---- 7. the spinoff's prose names the source the caller gave
 # _so165 <name> [adversarial summary] — a run whose code review is closed
