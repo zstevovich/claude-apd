@@ -205,6 +205,32 @@ elif [ -n "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ]; then
 else
     pass "no subagent model override in the environment"
 fi
+# v8.3 — CLAUDE_CODE_EFFORT_LEVEL overrides the `effort:` line of every agent
+# definition (measured on CC 2.1.355: a subagent pinned `effort: low` ran at the
+# env's `high`; without the env the pin held). The effort column of
+# MODEL_PROFILE and every template pin then stop applying, silently. The env
+# reaches a session from the shell or from a settings file's `env` block — the
+# doctor sees the first only when it runs inside that session, so the settings
+# files are read too. A settings `effortLevel` (the main session's default) is
+# NOT reported: its effect on subagents was not measured.
+_eff_seen=""
+if [ -n "${CLAUDE_CODE_EFFORT_LEVEL:-}" ]; then
+    warn "CLAUDE_CODE_EFFORT_LEVEL is set (${CLAUDE_CODE_EFFORT_LEVEL}) — it overrides the effort: line of EVERY agent (measured on CC 2.1.355); MODEL_PROFILE's effort and the agent pins do not apply. Unset it unless this is deliberate; apd report models shows the effort agents ran on."
+    _eff_seen=1
+fi
+for _eff_f in "$PROJECT_DIR/.claude/settings.local.json" "$PROJECT_DIR/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
+    [ -f "$_eff_f" ] && [ -r "$_eff_f" ] || continue
+    if command -v jq >/dev/null 2>&1; then
+        _eff_v=$(jq -r 'try (.env.CLAUDE_CODE_EFFORT_LEVEL | strings) catch empty' "$_eff_f" 2>/dev/null || true)
+    else
+        _eff_v=$(grep -q '"CLAUDE_CODE_EFFORT_LEVEL"' "$_eff_f" 2>/dev/null && echo "?")
+    fi
+    if [ -n "$_eff_v" ]; then
+        warn "CLAUDE_CODE_EFFORT_LEVEL=${_eff_v} in the env block of ${_eff_f} — every session started with it overrides the effort: line of EVERY agent; MODEL_PROFILE's effort and the agent pins do not apply there."
+        _eff_seen=1
+    fi
+done
+[ -n "$_eff_seen" ] || pass "no effort override in the environment or the settings env blocks"
 
 section "Guard Coverage"
 

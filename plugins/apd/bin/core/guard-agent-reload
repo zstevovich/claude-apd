@@ -38,9 +38,15 @@ source "$(dirname "$0")/../lib/resolve-project.sh"
 source "$(dirname "$0")/../lib/style.sh"
 
 SUB_TYPE=""
+BY_MODEL=""
+BY_EFFORT=""
+BY_AGENT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --subagent-type) SUB_TYPE="${2:-}"; shift 2 ;;
+    --by-model)  BY_MODEL="${2:-}"; shift 2 2>/dev/null || shift ;;
+    --by-effort) BY_EFFORT="${2:-}"; shift 2 2>/dev/null || shift ;;
+    --by-agent)  BY_AGENT="${2:-}"; shift 2 2>/dev/null || shift ;;
     *) shift ;;
   esac
 done
@@ -64,6 +70,25 @@ fi
 
 # --- 2. dispatch budget (v7.1) --------------------------------------------------
 [ -f "$PIPELINE_DIR/spec.done" ] || exit 0          # no active task → no budget
+
+# v8.3 — the `request` event: the model and effort of whoever asks for this
+# dispatch (the orchestrator, or an agent when the payload names one), as CC >=
+# 2.1.345 hands them to every PreToolUse hook. The orchestrator's model and
+# effort are recorded nowhere else per run (the metrics row keeps the last model
+# of the main transcript, never the effort). Written before the budget, so a
+# refused dispatch has its request on record too. Observability only: a value
+# that is missing or malformed is left out, nothing reads the event back.
+( source "$(dirname "$0")/../lib/telemetry.sh" || exit 0
+  _ga_tok()    { local re='^[A-Za-z0-9_.:-]{1,120}$'; [[ $1 =~ $re ]]; }
+  _ga_model()  { local re='^[][A-Za-z0-9_.:@/-]{1,160}$'; [[ $1 =~ $re ]]; }
+  _ga_effort() { case "$1" in low|medium|high|xhigh|max) return 0 ;; esac; return 1; }
+  f=""
+  _ga_tok "$SUB_TYPE" && f="agent=$SUB_TYPE"
+  if _ga_tok "$BY_AGENT"; then f="$f by=$BY_AGENT"; else f="$f by=orchestrator"; fi
+  _ga_model "$BY_MODEL" && f="$f model=$BY_MODEL"
+  _ga_effort "$BY_EFFORT" && f="$f effort=$BY_EFFORT"
+  _ev_write "$(_ev_run)" "$(_ev_task)" request "${f# }"
+) || true
 source "$(dirname "$0")/../lib/agent-scope.sh"
 source "$(dirname "$0")/../lib/dispatch-budget.sh"
 # Review resume (opt-in): before this dispatch goes ahead, keep a copy of what

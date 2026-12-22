@@ -19348,10 +19348,10 @@ _c154 "a healthy project: pipeline status prints no telemetry line and the docto
 # ---------------------------------------------------------------- 8. it decides nothing
 _c154 "telemetry.sh has no exit and returns nothing but 0 or 1 (1 only from its predicates — _ev_seen, _ev_review_counts_on and _ev_review_state_allowed — which are never a step's result)" \
     '! grep -nE "^[^#]*\bexit\b" "$G154_LIB" | grep -q . && [ "$(grep -cE "return [2-9]" "$G154_LIB")" = 0 ] && [ "$(grep -c "return 1" "$G154_LIB")" = 4 ] && [ "$(sed -n "/^_ev_seen()/,/^}/p; /^_ev_review_counts_on()/,/^}/p; /^_ev_review_state_allowed()/,/^}/p" "$G154_LIB" | grep -c "return 1")" = 4 ]'
-_c154 "nothing in the framework READS the events log back: its name appears in telemetry.sh, and in shipped-sync.sh only as a name to keep out of git (no gate, guard, report or hook opens it)" \
-    '[ "$(grep -rl "pipeline-events" "$APD_PLUGIN_ROOT/bin" "$REPO_ROOT/hooks" "$APD_PLUGIN_ROOT/mcp" 2>/dev/null | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "shipped-sync.sh telemetry.sh " ] && [ "$(grep -c "pipeline-events" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh")" = 1 ] && grep -q "_ss_git_exclude \"\$m\" \"pipeline-events.log\"" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh"'
-_c154 "no hook runs it: telemetry.sh is sourced by pipeline-advance and pipeline-doctor and by nothing else" \
-    '[ "$(grep -rl "lib/telemetry.sh" "$APD_PLUGIN_ROOT/bin" | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "pipeline-advance pipeline-doctor " ]'
+_c154 "nothing in the framework reads the events log back to DECIDE: its name appears in telemetry.sh, in shipped-sync.sh only as a name to keep out of git, and (v8.3) in pipeline-report-models, a read-only report (no gate, guard or hook opens it)" \
+    '[ "$(grep -rl "pipeline-events" "$APD_PLUGIN_ROOT/bin" "$REPO_ROOT/hooks" "$APD_PLUGIN_ROOT/mcp" 2>/dev/null | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "pipeline-report-models shipped-sync.sh telemetry.sh " ] && [ "$(grep -c "pipeline-events" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh")" = 1 ] && grep -q "_ss_git_exclude \"\$m\" \"pipeline-events.log\"" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh"'
+_c154 "telemetry.sh is sourced by pipeline-advance and pipeline-doctor, and (v8.3) by the two hooks that write served/request — each inside a subshell whose failure is ignored" \
+    '[ "$(grep -rl "lib/telemetry.sh" "$APD_PLUGIN_ROOT/bin" | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "guard-agent-reload pipeline-advance pipeline-doctor track-agent " ] && grep -q "^( source \"\$(dirname \"\$0\")/../lib/telemetry.sh\" || exit 0$" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" && grep -q "^) || true$" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" && grep -q "^    ( _ta_dispatch_event ) || true$" "$APD_PLUGIN_ROOT/bin/core/track-agent"'
 _c154 "pipeline-advance uses an event function's result nowhere: no _ev_ call sits in an if/while/&&/|| condition" \
     '! grep -nE "(\b(if|while|elif|until)\b|&&|\|\||[!] )[^#]*\b_ev_(write|step|run_end|pass_observe|capture|archive_rollback|probe)\b" "$G154_PA" | grep -q .'
 # the metrics readers see what they saw: old 12-, 15-, 18- and 20-column rows, with and without an events log beside them
@@ -22411,6 +22411,181 @@ _c165 "SPEC names the plain-form rule with the commit's repository, the stale-se
 _c165 "the changed scripts parse under bash and /bin/bash" \
     'G165_R0=0; for G165_SH in bash /bin/bash; do for G165_FN in lib/resolve-project.sh core/apd-init core/session-start core/pipeline-post-commit adapter/cc/pipeline-post-commit core/pipeline-advance; do "$G165_SH" -n "$APD_PLUGIN_ROOT/bin/$G165_FN" 2>/dev/null || G165_R0=1; done; done; [ "$G165_R0" = 0 ]'
 rm -rf "$G165_T"
+
+section "166. What each agent ran on, who asked for it, and the effort override (v8.3)"
+
+# v8.3 — CC >= 2.1.345 hands the model and effort to tool, permission and Stop
+# hooks (measured on 2.1.355: SubagentStop carries the subagent's OWN model and
+# effort; SubagentStart carries neither; CLAUDE_CODE_EFFORT_LEVEL overrode an
+# agent's `effort: low`). APD recorded none of it: the metrics row keeps the
+# orchestrator's last model, never an agent's, never an effort. Now:
+#   served   track-agent at SubagentStop → pipeline-events.log: agent, id, the
+#            served model/effort, the pin/pinned effort read from the definition
+#   request  guard-agent-reload at PreToolUse(Agent): agent asked for, by=, the
+#            caller's model/effort — before the budget, after the reload gate
+#   apd report models   served vs pinned per agent, differences listed
+#   doctor   warns when CLAUDE_CODE_EFFORT_LEVEL is set (env or a settings env)
+# Observability only: a missing or malformed value is left OUT, no exit code and
+# no ledger line changes.
+
+G166_T="$(mktemp -d -t apd-g166.XXXXXX)"; G166_T=$(cd "$G166_T" && pwd -P)
+G166_TA="$APD_PLUGIN_ROOT/bin/adapter/cc/track-agent"
+G166_GA="$APD_PLUGIN_ROOT/bin/adapter/cc/guard-agent-reload"
+G166_RP="$APD_PLUGIN_ROOT/bin/core/pipeline-report"
+G166_DOC="$APD_PLUGIN_ROOT/bin/core/pipeline-doctor"
+G166_X=""
+_c166() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+# _mk166 <name> [task] — a project with a run on record and a pinned code-reviewer
+_mk166() {
+    local d="$G166_T/$1"
+    mkdir -p "$d/.apd/pipeline" "$d/.claude/memory" "$d/.claude/agents"
+    printf 'PROJECT_NAME=g166\n' > "$d/.apd/config"
+    printf '1796200000|2026-12-22 10:00:00|%s\n' "${2:-Task 166}" > "$d/.apd/pipeline/spec.done"
+    printf -- '---\nname: code-reviewer\nmodel: claude-opus-5-6\neffort: max\n---\nbody\n' > "$d/.claude/agents/code-reviewer.md"
+    printf '%s' "$d"
+}
+_env166() { env -u APD_RUNTIME -u APD_AUDIT_SYNTHETIC -u APD_SKIP_RELOAD_GATE -u APD_SKIP_DISPATCH_BUDGET ${G166_X:+"$G166_X"} "$@"; }
+# _stop166 <project> <jq object merged into the payload> — SubagentStop through the CC adapter
+_stop166() { jq -cn "{hook_event_name:\"SubagentStop\",agent_type:\"code-reviewer\",agent_id:\"a166\"} + $2" | ( cd "$1" && _env166 APD_PROJECT_DIR="$1" APD_ZOMBIE_SWEEP=0 APD_AGENT_LONG_RUN_THRESHOLD_SEC=0 bash "$G166_TA" > "$1.out" 2>&1 ); echo $? > "$1.rc"; }
+# _req166 <project> <jq object merged into the payload> — PreToolUse(Agent) through the CC adapter
+_req166() { jq -cn "{hook_event_name:\"PreToolUse\",tool_name:\"Agent\",tool_input:{subagent_type:\"code-reviewer\"}} + $2" | ( cd "$1" && _env166 APD_PROJECT_DIR="$1" bash "$G166_GA" > "$1.out" 2>&1 ); echo $? > "$1.rc"; }
+_ev166() { grep "|$2|" "$1/.claude/memory/pipeline-events.log" 2>/dev/null; }
+_n166() { _ev166 "$1" "$2" | wc -l | tr -d ' '; }
+_rc166() { [ "$(cat "$1.rc" 2>/dev/null)" = "$2" ]; }
+_stopped166() { grep -q "|stop|${2:-code-reviewer}|a166$" "$1/.apd/pipeline/.agents" 2>/dev/null; }
+
+# ---- 1. served: what the agent ran on, next to its pin
+G166_A=$(_mk166 a); _stop166 "$G166_A" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "SubagentStop with the model and effort CC sends: ONE served event — agent, id, the model and effort it ran on, the pin and pinned effort of its definition; the ledger stop is written, the hook exits 0" \
+    '[ "$(_n166 "$G166_A" served)" = 1 ] && _ev166 "$G166_A" served | grep -q "|1796200000|served|rt=cc agent=code-reviewer id=a166 model=claude-opus-5-6 effort=high pin=claude-opus-5-6 pin_effort=max|Task 166$" && _stopped166 "$G166_A" && _rc166 "$G166_A" 0'
+_stop166 "$G166_A" '{model:"claude-opus-5-6[1m]",effort:{level:"max"}}'
+_c166 "a second stop of the same agent (a resume ended): a second served event; a [1m] suffix is kept as CC sent it" \
+    '[ "$(_n166 "$G166_A" served)" = 2 ] && _ev166 "$G166_A" served | tail -1 | grep -q " model=claude-opus-5-6\[1m\] effort=max "'
+G166_B=$(_mk166 b); _stop166 "$G166_B" '{}'
+_c166 "an older Claude Code that sends neither: the event leaves model and effort OUT — never empty, never 0 — and still names the pin" \
+    '_ev166 "$G166_B" served | grep -q " agent=code-reviewer id=a166 pin=claude-opus-5-6 pin_effort=max|" && ! _ev166 "$G166_B" served | grep -qE " (model|effort)=" && _stopped166 "$G166_B"'
+G166_C=$(_mk166 c); _stop166 "$G166_C" '{model:"opus 5.6 $(id)",effort:{level:"ultra"}}'
+_c166 "a model with a space or a substitution, an effort outside low…max: both left out, the event is one line, the stop recorded" \
+    '[ "$(_n166 "$G166_C" served)" = 1 ] && ! grep -qE " (model|effort)=|id\)" "$G166_C/.claude/memory/pipeline-events.log" && _stopped166 "$G166_C" && _rc166 "$G166_C" 0'
+G166_C2=$(_mk166 c2); _stop166 "$G166_C2" '{model:{id:"claude-opus-5-6"},effort:"high"}'
+_c166 "a model that is an object, an effort that is a string: jq cannot read them, both left out — and the adapter (set -e) still records the stop" \
+    '_stopped166 "$G166_C2" && _ev166 "$G166_C2" served | grep -q " id=a166 pin=" && ! _ev166 "$G166_C2" served | grep -qE " (model|effort)=" && _rc166 "$G166_C2" 0'
+G166_C3=$(_mk166 c3); _stop166 "$G166_C3" '{model:56,effort:{level:"high"}}'
+_stop166 "$G166_C3" '{agent_id:"x y",model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "a model that is a number is not a model name (left out); an agent id with a space is left out of the event (the event keeps its other fields)" \
+    '! _ev166 "$G166_C3" served | grep -q " model=56" && _ev166 "$G166_C3" served | grep -q " id=a166 effort=high pin=" && _ev166 "$G166_C3" served | grep -q " agent=code-reviewer model=claude-opus-5-6 effort=high pin=" && ! _ev166 "$G166_C3" served | grep -q " id=x"'
+G166_D=$(_mk166 d); rm -f "$G166_D/.apd/pipeline/spec.done"; _stop166 "$G166_D" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "no run on record (no spec.done): no served event, the ledger stop still written" \
+    '! _ev166 "$G166_D" served >/dev/null && _stopped166 "$G166_D" && _rc166 "$G166_D" 0'
+G166_E=$(_mk166 e); _stop166 "$G166_E" '{agent_type:"helper-x",model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "an agent with no definition in the project: served model and effort recorded, no pin fields" \
+    '_ev166 "$G166_E" served | grep -q " agent=helper-x id=a166 model=claude-opus-5-6 effort=high|" && _stopped166 "$G166_E" helper-x'
+G166_F=$(_mk166 f)
+printf -- '---\nname: code-reviewer\nmodel: claude-opus-5-6\n---\nbody\neffort: low\n' > "$G166_F/.claude/agents/code-reviewer.md"
+printf -- 'model: claude-haiku-5-5\n\n---\nmodel: claude-x-5\neffort: low\n---\n' > "$G166_F/.claude/agents/plain-x.md"
+_stop166 "$G166_F" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_stop166 "$G166_F" '{agent_type:"plain-x",model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "the pin is read from the FIRST frontmatter block only: an effort line in the body is not a pin; a file that does not open with --- has none, even with a --- block further down" \
+    '_ev166 "$G166_F" served | grep " agent=code-reviewer " | grep -q " pin=claude-opus-5-6|" && ! _ev166 "$G166_F" served | grep -q "pin_effort=" && _ev166 "$G166_F" served | grep " agent=plain-x " | grep -qv " pin="'
+G166_G=$(_mk166 g); mv "$G166_G/.claude/agents/code-reviewer.md" "$G166_G/real.md"; ln -s "$G166_G/real.md" "$G166_G/.claude/agents/code-reviewer.md"
+_stop166 "$G166_G" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "a definition that is a symlink: its pin is not read (served fields still recorded)" \
+    '_ev166 "$G166_G" served | grep -q " effort=high|" && ! _ev166 "$G166_G" served | grep -q " pin="'
+G166_H=$(_mk166 h "APD-VERIFY-TEST"); _stop166 "$G166_H" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+G166_H2=$(_mk166 h2); G166_X=APD_AUDIT_SYNTHETIC=1 _stop166 "$G166_H2" '{model:"claude-opus-5-6",effort:{level:"high"}}'; G166_X=""
+_c166 "the verify self-test task and APD_AUDIT_SYNTHETIC=1 write no served event (the same exclusion as every telemetry event)" \
+    '! _ev166 "$G166_H" served >/dev/null && ! _ev166 "$G166_H2" served >/dev/null && _stopped166 "$G166_H" && _stopped166 "$G166_H2"'
+G166_I=$(_mk166 i); mkdir "$G166_I/.claude/memory/pipeline-events.log"; _stop166 "$G166_I" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "an event log that cannot be written: the hook still exits 0 with the stop on record, and says the telemetry is missing" \
+    '_rc166 "$G166_I" 0 && _stopped166 "$G166_I" && grep -q "WARN: telemetry" "$G166_I.out"'
+
+# ---- 2. request: who asked for the dispatch, on which model and effort
+G166_J=$(_mk166 j); _req166 "$G166_J" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
+_c166 "PreToolUse(Agent) from the orchestrator: one request event — the agent asked for, by=orchestrator, the caller's model and effort; the dispatch goes ahead" \
+    '[ "$(_n166 "$G166_J" request)" = 1 ] && _ev166 "$G166_J" request | grep -q "|request|rt=cc agent=code-reviewer by=orchestrator model=claude-opus-5-6 effort=xhigh|Task 166$" && _rc166 "$G166_J" 0'
+G166_K=$(_mk166 k); _req166 "$G166_K" '{agent_type:"builder-x",model:"claude-sonnet-5-6",effort:{level:"high"}}'
+_c166 "a payload that names an agent (a nested dispatch): by= is that agent, its model and effort recorded" \
+    '_ev166 "$G166_K" request | grep -q " agent=code-reviewer by=builder-x model=claude-sonnet-5-6 effort=high|"'
+G166_K2=$(_mk166 k2); _req166 "$G166_K2" '{agent_type:"x y",model:"a|b",effort:{level:"turbo"}}'
+_c166 "malformed caller fields: by= falls back to orchestrator, model and effort left out, the line stays one event" \
+    '[ "$(_n166 "$G166_K2" request)" = 1 ] && _ev166 "$G166_K2" request | grep -q " agent=code-reviewer by=orchestrator|Task 166$" && _rc166 "$G166_K2" 0'
+G166_K3=$(_mk166 k3); printf 'not json' | ( cd "$G166_K3" && _env166 APD_PROJECT_DIR="$G166_K3" bash "$G166_GA" > "$G166_K3.out" 2>&1 ); echo $? > "$G166_K3.rc"
+printf '"a string"' | ( cd "$G166_K3" && _env166 APD_PROJECT_DIR="$G166_K3" bash "$G166_GA" >> "$G166_K3.out" 2>&1 ); echo $? >> "$G166_K3.rc"
+_c166 "a PreToolUse payload jq cannot read (not JSON, or JSON that is not an object): the dispatch still goes ahead — exit 0 both times" \
+    '[ "$(tr "\n" " " < "$G166_K3.rc")" = "0 0 " ]'
+G166_L=$(_mk166 l); printf '2026-12-22 10:00:00 | apd-profile cruise | agents: code-reviewer\n' > "$G166_L/.apd/.pending-reload"
+_req166 "$G166_L" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
+_c166 "the reload gate refuses the dispatch first: exit 2, no request event" \
+    '_rc166 "$G166_L" 2 && ! _ev166 "$G166_L" request >/dev/null'
+G166_M=$(_mk166 m)
+printf '## Task\ndispatch_budget: reviewer=0\n' > "$G166_M/.apd/pipeline/spec-card.md"
+shasum -a 256 "$G166_M/.apd/pipeline/spec-card.md" | cut -d' ' -f1 > "$G166_M/.apd/pipeline/.spec-hash"
+printf 'code-reviewer|reviewer\n' > "$G166_M/.apd/pipeline/.dispatch-classes"
+_req166 "$G166_M" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
+_c166 "a dispatch the budget refuses: still exit 2, and its request is on record (written before the budget)" \
+    '_rc166 "$G166_M" 2 && grep -q "dispatch-budget\|exceeds" "$G166_M.out" && [ "$(_n166 "$G166_M" request)" = 1 ]'
+G166_N=$(_mk166 n); rm -f "$G166_N/.apd/pipeline/spec.done"; _req166 "$G166_N" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
+_c166 "no run on record: no request event, the dispatch goes ahead" \
+    '_rc166 "$G166_N" 0 && ! _ev166 "$G166_N" request >/dev/null'
+G166_O=$(_mk166 o); mkdir "$G166_O/.claude/memory/pipeline-events.log"; _req166 "$G166_O" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
+_c166 "an event log that cannot be written: the dispatch still goes ahead (exit 0)" \
+    '_rc166 "$G166_O" 0'
+
+# ---- 3. apd report models
+G166_R=$(_mk166 r); G166_NOW=$(date +"%Y-%m-%d %H:%M:%S")
+{
+    printf '%s|v1|1796200000|served|rt=cc agent=ag-a id=1 model=claude-opus-5-6[1m] effort=max pin=claude-opus-5-6 pin_effort=max|T1\n' "$G166_NOW"
+    printf '%s|v1|1796200000|served|rt=cc agent=ag-b id=2 model=claude-opus-5-5 effort=high pin=claude-opus-5-6 pin_effort=high|T1\n' "$G166_NOW"
+    printf '%s|v1|1796200000|served|rt=cc agent=ag-c id=3 model=claude-sonnet-5-6 effort=low pin=sonnet pin_effort=low|T1\n' "$G166_NOW"
+    printf '%s|v1|1796200000|served|rt=cc agent=ag-d id=4 pin=claude-opus-5-6 pin_effort=max|T1\n' "$G166_NOW"
+    printf '%s|v1|1796200000|served|rt=cc agent=ag-e id=5 model=claude-opus-5-6 effort=high pin=claude-opus-5-6 pin_effort=max|T1\n' "$G166_NOW"
+    printf '2020-01-01 10:00:00|v1|1577872800|served|rt=cc agent=ag-f id=6 model=claude-opus-5 effort=max pin=claude-opus-5 pin_effort=max|T0\n'
+    printf '%s|v1|1796200000|request|rt=cc agent=ag-a by=orchestrator model=claude-opus-5-6 effort=xhigh|T1\n' "$G166_NOW"
+    printf '%s|v1|1796200000|advance|rt=cc step=builder|T1\n' "$G166_NOW"
+} > "$G166_R/.claude/memory/pipeline-events.log"
+_rm166() { ( cd "$1" && _env166 APD_PROJECT_DIR="$1" bash "$G166_RP" models "${@:2}" 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g'; }
+G166_OUT=$(_rm166 "$G166_R")
+_c166 "report models: a [1m] suffix is not a difference" \
+    'printf "%s\n" "$G166_OUT" | grep -E "^  ag-a " | grep -q "claude-opus-5-6\[1m\]/max" && ! printf "%s\n" "$G166_OUT" | grep -E "^  ag-a " | grep -q differs'
+_c166 "… a served model other than the full-id pin is a difference, listed with its task" \
+    'printf "%s\n" "$G166_OUT" | grep -E "^  ag-b " | grep -q "<- differs 1x" && printf "%s\n" "$G166_OUT" | grep -q "ag-b model claude-opus-5-6->claude-opus-5-5  (T1)$"'
+_c166 "… an alias pin (sonnet) is shown, never judged" \
+    'printf "%s\n" "$G166_OUT" | grep -E "^  ag-c " | grep -q "sonnet/low" && ! printf "%s\n" "$G166_OUT" | grep -E "^  ag-c " | grep -q differs'
+_c166 "… a stop without model/effort shows ?/? and is counted apart, not as a difference" \
+    'printf "%s\n" "$G166_OUT" | grep -E "^  ag-d " | grep -q "?/?" && printf "%s\n" "$G166_OUT" | grep -E "^  ag-d " | grep -q "(1 without model/effort)" && ! printf "%s\n" "$G166_OUT" | grep -E "^  ag-d " | grep -q differs'
+_c166 "… a served effort other than the pinned one is a difference" \
+    'printf "%s\n" "$G166_OUT" | grep -q "ag-e effort max->high  (T1)$" && [ "$(printf "%s\n" "$G166_OUT" | grep -c " model .*->\| effort .*->")" = 2 ]'
+_c166 "… the request line names the caller with its model and effort" \
+    'printf "%s\n" "$G166_OUT" | grep -qE "orchestrator claude-opus-5-6/xhigh +x1$"'
+_c166 "… an event older than the window is left out; --days 0 reads every event" \
+    '! printf "%s\n" "$G166_OUT" | grep -q "ag-f" && _rm166 "$G166_R" --days 0 | grep -qE "^  ag-f +1 "'
+G166_S=$(_mk166 s)
+_c166 "… no event log: says nothing is recorded yet, exit 0; a symlinked log is not read; --days needs a number" \
+    '_rm166 "$G166_S" | grep -q "nothing recorded yet" && ln -s "$G166_R/.claude/memory/pipeline-events.log" "$G166_S/.claude/memory/pipeline-events.log" && _rm166 "$G166_S" | grep -q "nothing recorded yet" && ! ( cd "$G166_S" && APD_PROJECT_DIR="$G166_S" bash "$G166_RP" models --days x > "$G166_S.days" 2>&1 ) && grep -q -- "--days needs a number" "$G166_S.days"'
+
+# ---- 4. doctor: the effort override
+G166_P=$(_mk166 p); G166_HOME="$G166_T/home"; mkdir -p "$G166_HOME/.claude"
+_d166() { ( cd "$G166_P" && env -u CLAUDE_CODE_EFFORT_LEVEL -u CLAUDE_CODE_SUBAGENT_MODEL_FORCE -u CLAUDE_CONFIG_DIR HOME="$G166_HOME" "$@" APD_PROJECT_DIR="$G166_P" bash "$G166_DOC" 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g' | awk "/Model environment/{f=1;next} /Guard Coverage/{f=0} f"; }
+_c166 "doctor: CLAUDE_CODE_EFFORT_LEVEL in the environment is a warning naming its value" \
+    '_d166 CLAUDE_CODE_EFFORT_LEVEL=high | grep -q "CLAUDE_CODE_EFFORT_LEVEL is set (high) — it overrides the effort: line of EVERY agent"'
+printf '{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"low"}}' > "$G166_P/.claude/settings.local.json"
+_c166 "… set in a project settings env block: a warning naming the file" \
+    '_d166 | grep -q "CLAUDE_CODE_EFFORT_LEVEL=low in the env block of $G166_P/.claude/settings.local.json"'
+rm -f "$G166_P/.claude/settings.local.json"; printf '{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"}}' > "$G166_HOME/.claude/settings.json"
+_c166 "… set in the user settings env block: a warning naming that file" \
+    '_d166 | grep -q "CLAUDE_CODE_EFFORT_LEVEL=max in the env block of $G166_HOME/.claude/settings.json"'
+printf '{"effortLevel":"xhigh"}' > "$G166_HOME/.claude/settings.json"
+_c166 "… a settings effortLevel alone (the main session default) is not reported; nothing set: one pass line" \
+    '_d166 | grep -q "no effort override in the environment or the settings env blocks" && ! _d166 | grep -q "CLAUDE_CODE_EFFORT_LEVEL"'
+
+# ---- 5. text
+_c166 "telemetry.sh names the served and request events; SPEC names both, the report, the doctor check and §166" \
+    'grep -q "served" "$APD_PLUGIN_ROOT/bin/lib/telemetry.sh" && grep -q "request" "$APD_PLUGIN_ROOT/bin/lib/telemetry.sh" && grep -q "Locked by §166" "$REPO_ROOT/docs/SPEC.md" && grep -q "pipeline-report-models" "$REPO_ROOT/docs/SPEC.md" && grep -q "CLAUDE_CODE_EFFORT_LEVEL" "$REPO_ROOT/docs/SPEC.md"'
+_c166 "the CC audit skill names the effort override the doctor warns on" \
+    'grep -q "CLAUDE_CODE_EFFORT_LEVEL" "$REPO_ROOT/skills/apd-audit/SKILL.md"'
+_c166 "the changed scripts parse under bash and /bin/bash" \
+    'G166_R0=0; for G166_SH in bash /bin/bash; do for G166_FN in adapter/cc/track-agent core/track-agent adapter/cc/guard-agent-reload core/guard-agent-reload core/pipeline-report core/pipeline-report-models core/pipeline-doctor; do "$G166_SH" -n "$APD_PLUGIN_ROOT/bin/$G166_FN" 2>/dev/null || G166_R0=1; done; done; [ "$G166_R0" = 0 ]'
+rm -rf "$G166_T"
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

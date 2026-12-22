@@ -182,7 +182,9 @@ bash ${CLAUDE_PLUGIN_ROOT}/plugins/apd/bin/core/apd-init --version
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set and EVERY subagent runs that one model (CC ≥ 2.1.257) —
   the pins and the profile checked in §2 are not what is served. Report it as IMPORTANT.
   `CLAUDE_CODE_SUBAGENT_MODEL` alone is harmless (a default for agents without a `model:` line; APD
-  agents are pinned)
+  agents are pinned). A warn naming `CLAUDE_CODE_EFFORT_LEVEL` (v8.3 — in the environment or in a
+  settings `env` block) means every agent runs that effort whatever its `effort:` line says (measured
+  on CC 2.1.355): report it as IMPORTANT, and read `apd report models` for the effort agents ran on
 - Version matches expected
 
 ### 7. Memory Files

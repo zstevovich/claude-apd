@@ -15,5 +15,16 @@ INPUT=$(cat)
 EVENT=$(echo "$INPUT" | jq -r '.hook_event_name // empty' 2>/dev/null)
 AGENT_TYPE=$(echo "$INPUT" | jq -r '.agent_type // empty' 2>/dev/null)
 AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty' 2>/dev/null)
+# v8.3: CC >= 2.1.345 puts the model and effort the agent actually ran on into
+# its SubagentStop payload (measured on 2.1.355: inside a subagent they are the
+# subagent's own; SubagentStart carries neither). Older CC sends neither — the
+# core then records nothing for them, never an empty or zero value. `try …
+# catch empty`: under `set -e` a jq that fails on an odd field (an effort that
+# is a string, not an object) would end this shim before the exec below, and
+# the ledger would lose the stop it exists to write. `strings`: a number or an
+# object is not a model name. (A payload jq cannot parse at all has already
+# ended the shim at EVENT= above — unchanged.)
+MODEL=$(echo "$INPUT" | jq -r 'try (.model | strings) catch empty' 2>/dev/null)
+EFFORT=$(echo "$INPUT" | jq -r 'try (.effort.level | strings) catch empty' 2>/dev/null)
 
-exec "$CORE_DIR/track-agent" --event "$EVENT" --agent-type "$AGENT_TYPE" --agent-id "$AGENT_ID" --raw-payload "$INPUT" "$@"
+exec "$CORE_DIR/track-agent" --event "$EVENT" --agent-type "$AGENT_TYPE" --agent-id "$AGENT_ID" --served-model "$MODEL" --served-effort "$EFFORT" --raw-payload "$INPUT" "$@"

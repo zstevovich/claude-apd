@@ -1,0 +1,135 @@
+#!/bin/bash
+# APD Model Report (v8.3) — what each agent RAN on next to what its definition
+# PINS, and what the orchestrator ran on when it asked for a dispatch.
+#
+# Reads `<memory>/pipeline-events.log` (the telemetry library), events written by
+# the hooks since v8.3:
+#   served   track-agent at SubagentStop: agent, id, model= and effort= the agent
+#            ran on (CC >= 2.1.345 puts them in the payload), pin= and
+#            pin_effort= from the agent's definition at that moment
+#   request  guard-agent-reload at PreToolUse(Agent): agent asked for, by= (the
+#            orchestrator or an agent), model= and effort= of the one asking
+# A field CC did not send is ABSENT in the log and shown as `?` here — never
+# counted as a match or a mismatch.
+#
+# A served model differs from its pin when CC switched the model on its own,
+# when CLAUDE_CODE_SUBAGENT_MODEL_FORCE or a model alias applies, or when the
+# session still holds a definition `apd profile` has since rewritten. A served
+# effort differs from its pin when CLAUDE_CODE_EFFORT_LEVEL is set (it overrides
+# the agent frontmatter — measured on CC 2.1.355). `[1m]`-style suffixes are not
+# a difference; a pin that is not a full `claude-…` id (an alias such as
+# `opus`) is shown, never judged.
+#
+# Usage:
+#   pipeline-report-models [--days N]     (default: 14; 0 = every event)
+#
+# Read-only. Prints nothing but the report; exit 0 also when there is no data.
+
+set -u
+
+source "$(dirname "$0")/../lib/resolve-project.sh"
+source "$(dirname "$0")/../lib/style.sh"
+
+DAYS=14
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --days)
+            if [ -z "${2:-}" ]; then echo "  --days needs a number" >&2; exit 1; fi
+            DAYS="$2"; shift 2 ;;
+        --days=*) DAYS="${1#*=}"; shift ;;
+        *) shift ;;
+    esac
+done
+case "$DAYS" in ''|*[!0-9]*) echo "  --days needs a number" >&2; exit 1 ;; esac
+DAYS=$((10#$DAYS))
+
+EV_LOG="${MEMORY_DIR:-}/pipeline-events.log"
+echo ""
+if [ "$DAYS" -gt 0 ]; then
+    echo "  ${V}${B}Models — served vs pinned, last ${DAYS} days${R}"
+    CUTOFF=$(date -v-${DAYS}d +"%Y-%m-%d" 2>/dev/null || date -d "${DAYS} days ago" +"%Y-%m-%d" 2>/dev/null || echo "1970-01-01")
+else
+    echo "  ${V}${B}Models — served vs pinned, every recorded event${R}"
+    CUTOFF="0000-00-00"
+fi
+echo ""
+if [ -L "$EV_LOG" ] || [ ! -f "$EV_LOG" ] || [ ! -r "$EV_LOG" ]; then
+    echo "  ${D}No pipeline-events.log at ${EV_LOG} — nothing recorded yet.${R}"
+    echo ""
+    exit 0
+fi
+
+LC_ALL=C awk -F'|' -v cutoff="$CUTOFF" '
+function base(m) { sub(/\[[^]]*\]$/, "", m); return m }
+function field(s, k,    n, w, i) {
+    n = split(s, w, " ")
+    for (i = 1; i <= n; i++) if (index(w[i], k "=") == 1) return substr(w[i], length(k) + 2)
+    return ""
+}
+$2 != "v1" { next }
+substr($1, 1, 10) < cutoff { next }
+$4 == "served" {
+    a = field($5, "agent"); if (a == "") next
+    m = field($5, "model"); e = field($5, "effort")
+    p = field($5, "pin");   pe = field($5, "pin_effort")
+    n[a]++
+    sm = (m == "" ? "?" : m); se = (e == "" ? "?" : e)
+    key = a SUBSEP sm "/" se
+    if (!(key in seen)) { seen[key] = 1; ord[a] = ord[a] (ord[a] == "" ? "" : ", ") sm "/" se }
+    cnt[key]++
+    pin[a] = (p == "" ? "?" : p) "/" (pe == "" ? "?" : pe)
+    unknown[a] += (m == "" || e == "")
+    mm = ""
+    if (m != "" && p ~ /^claude-/ && base(m) != base(p)) mm = mm " model " p "->" m
+    if (e != "" && pe != "" && e != pe) mm = mm " effort " pe "->" e
+    if (mm != "") { bad[a]++; nb++; last[nb] = $1 "  " a mm "  (" $6 ")" }
+    if (!(a in agents)) { agents[a] = 1; nag++ }
+    next
+}
+$4 == "request" {
+    by = field($5, "by"); if (by == "") by = "orchestrator"
+    m = field($5, "model"); e = field($5, "effort")
+    k = by " " (m == "" ? "?" : m) "/" (e == "" ? "?" : e)
+    req[k]++; nreq++
+    next
+}
+END {
+    if (nag == 0 && nreq == 0) { print "  No served or request events in this window (written since APD v8.3, on Claude Code 2.1.345 or newer)."; exit }
+    if (nag > 0) {
+        printf "  %-30s %5s  %-28s %s\n", "agent", "stops", "pinned (model/effort)", "served (model/effort)"
+        na = asorti_compat(agents, names)
+        for (i = 1; i <= na; i++) {
+            a = names[i]
+            s = ""
+            split(ord[a], parts, ", ")
+            for (j = 1; j in parts; j++) {
+                s = s (s == "" ? "" : ", ") parts[j] (cnt[a SUBSEP parts[j]] > 1 || n[a] > 1 ? " x" cnt[a SUBSEP parts[j]] : "")
+            }
+            flag = (bad[a] > 0 ? "  <- differs " bad[a] "x" : "")
+            if (unknown[a] > 0) flag = flag "  (" unknown[a] " without model/effort)"
+            printf "  %-30s %5d  %-28s %s%s\n", a, n[a], pin[a], s, flag
+        }
+    }
+    if (nreq > 0) {
+        print ""
+        print "  Dispatch requested by (model/effort of the caller):"
+        nk = asorti_compat(req, keys)
+        for (i = 1; i <= nk; i++) printf "    %-60s x%d\n", keys[i], req[keys[i]]
+    }
+    if (nb > 0) {
+        print ""
+        print "  Differences, most recent last:"
+        from = (nb > 10 ? nb - 9 : 1)
+        for (i = from; i <= nb; i++) print "    " last[i]
+    }
+}
+# asorti is gawk-only; a plain insertion sort keeps BSD awk and mawk working
+function asorti_compat(src, dst,    k, c, i, j, t) {
+    c = 0
+    for (k in src) dst[++c] = k
+    for (i = 2; i <= c; i++) { t = dst[i]; j = i - 1; while (j > 0 && dst[j] > t) { dst[j + 1] = dst[j]; j-- }; dst[j + 1] = t }
+    return c
+}
+' "$EV_LOG"
+echo ""
+exit 0

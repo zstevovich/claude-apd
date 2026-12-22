@@ -25,7 +25,17 @@ fi
 # A bare identifier only (the core resolver rejects anything else anyway).
 case "$SUB_TYPE" in *[!A-Za-z0-9_.:-]*) SUB_TYPE="" ;; esac
 
-if [ -n "$SUB_TYPE" ]; then
-  exec "$CORE_DIR/guard-agent-reload" --subagent-type "$SUB_TYPE" "$@"
+# v8.3: the model and effort of the caller that asks for the dispatch (CC >=
+# 2.1.345; the orchestrator's own when the payload has no agent_type). jq only:
+# without it, or on an older CC, the core records nothing for them.
+BY_ARGS=()
+if command -v jq >/dev/null 2>&1; then
+  BY_ARGS=(--by-model "$(printf '%s' "$INPUT" | jq -r 'try (.model | strings) catch empty' 2>/dev/null || true)"
+           --by-effort "$(printf '%s' "$INPUT" | jq -r 'try (.effort.level | strings) catch empty' 2>/dev/null || true)"
+           --by-agent "$(printf '%s' "$INPUT" | jq -r 'try (.agent_type | strings) catch empty' 2>/dev/null || true)")
 fi
-exec "$CORE_DIR/guard-agent-reload" "$@"
+
+if [ -n "$SUB_TYPE" ]; then
+  exec "$CORE_DIR/guard-agent-reload" --subagent-type "$SUB_TYPE" ${BY_ARGS[@]+"${BY_ARGS[@]}"} "$@"
+fi
+exec "$CORE_DIR/guard-agent-reload" ${BY_ARGS[@]+"${BY_ARGS[@]}"} "$@"

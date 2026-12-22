@@ -19,6 +19,11 @@
 #          adversarial-rationale-rollbacks.md carries the triage TEXT and is
 #          written only with APD_REVIEW_STATE_TELEMETRY=on — see
 #          `_ev_review_counts_on` and `_ev_review_state_on`)
+#          v8.3: served | request — written by HOOKS, not by pipeline-advance:
+#          `served` by track-agent at SubagentStop (the model and effort the
+#          agent ran on, next to the pin of its definition), `request` by
+#          guard-agent-reload at PreToolUse(Agent) (the caller's model and
+#          effort). Read by `apd report models` only.
 #
 # `review-state` is an OBSERVATION, not a pass: one line each time the
 # adversarial/supervision files on disk differ from what was last recorded
@@ -39,7 +44,8 @@
 #   - `APD-VERIFY-*` tasks and APD_AUDIT_SYNTHETIC=1 write nothing (the same
 #     exclusion as the metrics row and the guard-audit SYNTHETIC tag).
 #
-# Sourced by: bin/core/pipeline-advance, bin/core/pipeline-doctor.
+# Sourced by: bin/core/pipeline-advance, bin/core/pipeline-doctor, and (v8.3) the
+# track-agent and guard-agent-reload hooks for the served/request events.
 # Needs: PIPELINE_DIR, MEMORY_DIR, PROJECT_DIR (resolve-project.sh), _file_mtime
 # (portable.sh).
 

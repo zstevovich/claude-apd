@@ -16,15 +16,61 @@ EVENT=""
 AGENT_TYPE=""
 AGENT_ID=""
 RAW_PAYLOAD=""
+SERVED_MODEL=""
+SERVED_EFFORT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --event)       EVENT="$2"; shift 2 ;;
     --agent-type)  AGENT_TYPE="$2"; shift 2 ;;
     --agent-id)    AGENT_ID="$2"; shift 2 ;;
     --raw-payload) RAW_PAYLOAD="$2"; shift 2 ;;
+    --served-model)  SERVED_MODEL="${2:-}"; shift 2 2>/dev/null || shift ;;
+    --served-effort) SERVED_EFFORT="${2:-}"; shift 2 2>/dev/null || shift ;;
     *) shift ;;
   esac
 done
+
+# v8.3 — the `served` event: what a finished agent RAN on next to what its
+# definition PINS. CC >= 2.1.345 hands the served model and effort to the
+# SubagentStop hook (measured on 2.1.355); the pin is read from the agent's
+# definition file. They differ when CC switches the model on its own (the
+# cryptanalysis switch, 2.1.345), when CLAUDE_CODE_EFFORT_LEVEL or
+# CLAUDE_CODE_SUBAGENT_MODEL_FORCE overrides the frontmatter (the effort
+# override measured on 2.1.355), or when the session still holds a definition
+# `apd profile` has since rewritten. Observability only: nothing reads the event
+# back, a value that is missing or malformed is left OUT (never empty, never 0),
+# and nothing here can change the hook's exit code or the ledger line above it.
+_ta_id_ok()     { local re='^[A-Za-z0-9_.:-]{1,120}$'; [[ $1 =~ $re ]]; }
+_ta_model_ok()  { local re='^[][A-Za-z0-9_.:@/-]{1,160}$'; [[ $1 =~ $re ]]; }
+_ta_effort_ok() { case "$1" in low|medium|high|xhigh|max) return 0 ;; esac; return 1; }
+# _ta_fm <file> <field> — a field of the FIRST frontmatter block only
+_ta_fm() {
+  awk -v f="$2" '
+    NR == 1 && !/^---[[:space:]]*$/ { exit }
+    /^---[[:space:]]*$/ { fm++; if (fm == 2) exit; next }
+    fm == 1 && index($0, f ":") == 1 { v = substr($0, length(f) + 2); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }
+  ' "$1" 2>/dev/null
+}
+_ta_dispatch_event() {
+  [ -f "$PIPELINE_DIR/spec.done" ] || return 0      # no run on record, nothing to attribute it to
+  source "$(dirname "$0")/../lib/telemetry.sh" || return 0
+  source "$(dirname "$0")/../lib/agent-scope.sh" || return 0
+  local run task f def pm pe
+  run=$(_ev_run); task=$(_ev_task)
+  _ta_id_ok "$AGENT_TYPE" || return 0
+  f="agent=$AGENT_TYPE"
+  _ta_id_ok "$AGENT_ID" && f="$f id=$AGENT_ID"
+  _ta_model_ok "$SERVED_MODEL" && f="$f model=$SERVED_MODEL"
+  _ta_effort_ok "$SERVED_EFFORT" && f="$f effort=$SERVED_EFFORT"
+  def=$(_agent_def_file "$AGENT_TYPE" 2>/dev/null) || def=""
+  if [ -n "$def" ] && [ -f "$def" ] && [ ! -L "$def" ]; then
+    pm=$(_ta_fm "$def" model); pe=$(_ta_fm "$def" effort)
+    _ta_model_ok "$pm" && f="$f pin=$pm"
+    _ta_effort_ok "$pe" && f="$f pin_effort=$pe"
+  fi
+  _ev_write "$run" "$task" served "$f"
+  return 0
+}
 
 if [ -z "$AGENT_TYPE" ] || [ -z "$EVENT" ]; then
   exit 0
@@ -183,6 +229,9 @@ case "$EVENT" in
   SubagentStop)
     echo "${NOW_HUMAN}|stop|${AGENT_TYPE}|${AGENT_ID}" >> "$AGENTS_LOG"
     printf "  %s☭%s %s%s%s %sdone%s\n" "$ac" "$R" "$ac" "$AGENT_TYPE" "$R" "$D" "$R" >&2
+    # v8.3 — after the ledger line, before the slow sweeps below (3 s hook
+    # limit); in a subshell, so nothing it sources or sets leaks into the rest.
+    ( _ta_dispatch_event ) || true
 
     # v6.3 A — zombie sweep. Surface long-running processes likely left behind
     # by the subagent (gradle daemons, polling shell loops, watchers, follow
