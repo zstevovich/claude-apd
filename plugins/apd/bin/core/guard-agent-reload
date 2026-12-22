@@ -96,9 +96,9 @@ fi
 # swapped in under the log after the writer's check blocks the open forever, and
 # a PreToolUse hook that runs out of time is cancelled with the dispatch let
 # through — a budget refusal turned into an allowed dispatch (audit-83b Q2).
-_ga_ev=$!; _ga_i=0
+_ga_ev=$!; _ga_i=0; _ga_t0=$SECONDS   # bounded by the clock as well as the count (v8.3.1)
 while kill -0 "$_ga_ev" 2>/dev/null; do
-  if [ "$_ga_i" -ge 40 ]; then pkill -9 -P "$_ga_ev" 2>/dev/null || true; kill -9 "$_ga_ev" 2>/dev/null || true; break; fi
+  if [ "$_ga_i" -ge 40 ] || [ $((SECONDS - _ga_t0)) -ge 2 ]; then pkill -9 -P "$_ga_ev" 2>/dev/null || true; kill -9 "$_ga_ev" 2>/dev/null || true; break; fi
   if sleep 0.05 2>/dev/null; then _ga_i=$((_ga_i + 1)); else sleep 1; _ga_i=$((_ga_i + 20)); fi
 done
 wait "$_ga_ev" 2>/dev/null || true

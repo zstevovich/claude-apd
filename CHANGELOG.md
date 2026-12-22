@@ -1,5 +1,11 @@
 # Changelog
 
+## v8.3.1 — 2026-12-22
+
+**The hooks' event writer is bounded by the clock.** v8.3.0 waits for the `served`/`request` writer at most 40 rounds of `sleep 0.05` before ending it. On a slow machine each round costs more than it says: the macOS CI runner took about 4 s for the 40 rounds, past the 3 s limit of the SubagentStop hook, and a writer waiting in a child process finished its work before it was ended (one §166 row red on macOS CI, green on every local run). Both waits now also stop after 2 s on the clock (`$SECONDS`). Only a writer that hangs is affected; a normal write ends in milliseconds.
+
+Proof: §166 +2 rows run both hooks with a `sleep` that takes 0.3 s for its 0.05 — each red when its clock check is removed (the wait lasts 12 s and the 10 s alarm ends the hook); the whole of §166 under that slow `sleep` was 3 red on v8.3.0 and is 51/51 now, under bash 5 and /bin/bash 3.2.
+
 ## v8.3.0 — 2026-12-22
 
 Opus 5.6 and Sonnet 5.6: every pin moves to the new generation, and APD now records what each agent actually ran on. Nothing here adds a gate.

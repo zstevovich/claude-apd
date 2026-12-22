@@ -80,9 +80,11 @@ _ta_dispatch_event() {
 # writer's check blocks the open forever, and a hook that runs out of its 3 s is
 # cancelled with the rest of its work lost (audit-83b Q2). Ended, not orphaned.
 _ta_wait() {
-  local i=0
+  # bounded by the clock as well as the count: on a slow machine each `sleep 0.05` costs more
+  # than it says, and 40 of them outlast the 3 s SubagentStop hook (v8.3.1)
+  local i=0 t0=$SECONDS
   while kill -0 "$1" 2>/dev/null; do
-    if [ "$i" -ge 40 ]; then pkill -9 -P "$1" 2>/dev/null || true; kill -9 "$1" 2>/dev/null || true; break; fi
+    if [ "$i" -ge 40 ] || [ $((SECONDS - t0)) -ge 2 ]; then pkill -9 -P "$1" 2>/dev/null || true; kill -9 "$1" 2>/dev/null || true; break; fi
     if sleep 0.05 2>/dev/null; then i=$((i + 1)); else sleep 1; i=$((i + 20)); fi
   done
   wait "$1" 2>/dev/null || true
