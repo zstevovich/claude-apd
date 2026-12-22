@@ -8717,6 +8717,8 @@ printf -- '---\nname: code-reviewer\nmodel: claude-opus-5\neffort: max\n---\nbod
     > "$MP_PREC/.claude/agents/code-reviewer.md"
 printf -- '---\nname: backend-x\nmodel: sonnet\neffort: low\n---\nbody\n' \
     > "$MP_PREC/.claude/agents/backend-x.md"
+# v8.3: the shipped table carries a reviewer row; the precedence rule is tested on a project table without one
+grep -v '^[a-z]*|reviewer|' "$APD_PLUGIN_ROOT/templates/model-profiles.conf" > "$MP_PREC/.apd/model-profiles.conf"
 APD_PROJECT_DIR="$MP_PREC" bash "$MP_SCRIPT" eco >/dev/null 2>&1
 MP_R_LINE=$(grep -E '^(model|effort):' "$MP_PREC/.claude/agents/code-reviewer.md" | tr '\n' ' ')
 MP_X_MODEL=$(awk '/^model:/ {print $2; exit}' "$MP_PREC/.claude/agents/backend-x.md")
@@ -8981,6 +8983,8 @@ fi
 
 # Live I: MODEL_PROFILE declared -> init must NOT revert the profile's model
 echo "MODEL_PROFILE=eco" >> "$IN_PROJ/.claude/.apd-config"
+# v8.3: the shipped table carries a reviewer row; "unowned" is tested on a project table without one
+mkdir -p "$IN_PROJ/.apd" && grep -v '^[a-z]*|reviewer|' "$APD_PLUGIN_ROOT/templates/model-profiles.conf" > "$IN_PROJ/.apd/model-profiles.conf"
 printf -- '---\nname: code-reviewer\nmodel: sonnet\neffort: xhigh\n---\nreviewed-files\n' > "$IN_PROJ/.claude/agents/code-reviewer.md"
 APD_PROJECT_DIR="$IN_PROJ" bash "$INIT_SCRIPT" --quick >/dev/null 2>&1
 IN_UNOWNED=$(APD_PROJECT_DIR="$IN_PROJ" bash "$INIT_SCRIPT" --quick 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
@@ -16156,12 +16160,13 @@ else
 fi
 # T3. README profile table vs model-profiles.conf: each profile row carries the conf's three ids.
 for _prof in burn cruise eco; do
-    _d=$(grep -E "^$_prof\|default\|" "$G136_CONF" | cut -d'|' -f3); _a=$(grep -E "^$_prof\|adversarial\|" "$G136_CONF" | cut -d'|' -f3); _s=$(grep -E "^$_prof\|supervisor\|" "$G136_CONF" | cut -d'|' -f3)
+    _d=$(grep -E "^$_prof\|default\|" "$G136_CONF" | cut -d'|' -f3,4 | sed 's#|#` / #'); _rv=$(grep -E "^$_prof\|reviewer\|" "$G136_CONF" | cut -d'|' -f3,4 | sed 's#|#` / #'); _a=$(grep -E "^$_prof\|adversarial\|" "$G136_CONF" | cut -d'|' -f3,4 | sed 's#|#` / #'); _s=$(grep -E "^$_prof\|supervisor\|" "$G136_CONF" | cut -d'|' -f3,4 | sed 's#|#` / #')
     _row=$(grep -E "^\| \`$_prof\` \|" "$G136_README" | head -1)
-    if [ -n "$_row" ] && [ -n "$_d" ] && echo "$_row" | grep -q "$_d" && echo "$_row" | grep -q "$_a" && echo "$_row" | grep -q "$_s"; then
-        pass "README profile row '$_prof' matches model-profiles.conf ($_d / $_a / $_s)"; PASSES=$((PASSES + 1))
+    # v8.3: column by column, model AND effort, in the header's order (Builders | Reviewer | Adversarial | Supervisor)
+    if [ -n "$_row" ] && [ -n "$_d" ] && [ -n "$_rv" ] && echo "$_row" | grep -qF "| \`$_prof\` | \`$_d | \`$_rv | \`$_a | \`$_s |"; then
+        pass "README profile row '$_prof' matches model-profiles.conf (\`$_d / \`$_rv / \`$_a / \`$_s)"; PASSES=$((PASSES + 1))
     else
-        fail "README profile row '$_prof' disagrees with model-profiles.conf (conf: $_d / $_a / $_s)"; FAILS=$((FAILS + 1))
+        fail "README profile row '$_prof' disagrees with model-profiles.conf (conf: \`$_d / \`$_rv / \`$_a / \`$_s)"; FAILS=$((FAILS + 1))
     fi
 done
 # T4. The supervisor is a role in every profile (conf) → the three role tables must list it.
@@ -16860,7 +16865,7 @@ G141_AUD_CC="$REPO_ROOT/skills/apd-audit/SKILL.md"
 G141_CDXDOC="$APD_PLUGIN_ROOT/bin/adapter/cdx/codex-doctor"
 # Ids the framework no longer ships. Extend this at the next repin, together with
 # the pins — it is the one place that says which generation is "old".
-G141_LEGACY='claude-(opus|sonnet|fable)-5([^-0-9]|$)|claude-(opus|sonnet)-4-[0-9]'
+G141_LEGACY='claude-(opus|sonnet|fable)-5([^-0-9]|$)|claude-(opus|sonnet)-5-5|claude-(opus|sonnet)-4-[0-9]'
 _c141() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
 _pin141() { awk '/^model:/ {print $2; exit}' "$1"; }
 _eff141() { awk '/^effort:/ {print $2; exit}' "$1"; }
@@ -16881,6 +16886,7 @@ _c141 "every stack template pins a model some profile row also names (no stack a
 _c141 "eco default row == the builder template pin + effort (the template pin is the floor; workflow.md says so)" '[ "$(_conf141 eco default 3)" = "$G141_BUILDER" ] && [ "$(_conf141 eco default 4)" = "$(_eff141 "$G141_T/agent-template.md")" ]'
 _c141 "adversarial effort is max in the template AND in every profile row (the conf's own rule)" '[ "$(_eff141 "$G141_T/adversarial-reviewer-template.md")" = max ] && [ "$(grep -cE "^[a-z]+\|adversarial\|[^|]+\|max$" "$G141_CONF")" = "$(grep -cE "^[a-z]+\|adversarial\|" "$G141_CONF")" ]'
 _c141 "supervisor effort is max in the template AND in every profile row" '[ "$(_eff141 "$G141_T/supervisor-template.md")" = max ] && [ "$(grep -cE "^[a-z]+\|supervisor\|[^|]+\|max$" "$G141_CONF")" = "$(grep -cE "^[a-z]+\|supervisor\|" "$G141_CONF")" ]'
+_c141 "every profile carries a reviewer row (v8.3) and each names the reviewer template's pin and effort — the same value everywhere, no profile lowers it" '[ "$(grep -cE "^[a-z]+\|reviewer\|" "$G141_CONF")" = "$(grep -cE "^[a-z]+\|default\|" "$G141_CONF")" ] && [ "$(grep -E "^[a-z]+\|reviewer\|" "$G141_CONF" | cut -d"|" -f3,4 | sort -u)" = "$G141_REVIEWER|$(_eff141 "$G141_T/reviewer-template.md")" ]'
 _c141 "the adversarial template pins the same model every profile's adversarial row names (one tier down, everywhere)" '[ "$(grep -E "^[a-z]+\|adversarial\|" "$G141_CONF" | cut -d"|" -f3 | sort -u)" = "$G141_ADV" ]'
 
 # ---- C. no legacy id on any instruction surface ------------------------------
@@ -16930,6 +16936,8 @@ _i141=$(grep -nE "model: claude-[a-z]+-[0-9]" "$G141_INIT" || true)
 _c141 "apd-init carries no literal model id of its own (reads the reviewer/adversarial pins from the templates)$( [ -n "$_i141" ] && echo " — lines $(echo "$_i141" | cut -d: -f1 | tr '\n' ',')")" '[ -z "$_i141" ]'
 G141_W="$(mktemp -d -t apd-g141.XXXXXX)"; mkdir -p "$G141_W/plugin"; cp -R "$APD_PLUGIN_ROOT/." "$G141_W/plugin/"
 sed -i.bak 's/^model: .*/model: claude-zz-reviewer-9/' "$G141_W/plugin/templates/reviewer-template.md"; sed -i.bak 's/^model: .*/model: claude-zz-adv-9/' "$G141_W/plugin/templates/adversarial-reviewer-template.md"; rm -f "$G141_W/plugin/templates/"*.bak
+# v8.3: the shipped table carries a reviewer row; the declared-profile rows below test a table WITHOUT one
+grep -v '^[a-z]*|reviewer|' "$APD_PLUGIN_ROOT/templates/model-profiles.conf" > "$G141_W/plugin/templates/model-profiles.conf"
 _p141() {  # <name> [profile] → a CC project with a stale reviewer + adversarial (all content markers present, so no template refresh fires)
     local P="$G141_W/$1"; mkdir -p "$P/.claude/rules" "$P/.claude/memory" "$P/.apd/pipeline" "$P/.claude/agents"
     printf 'PROJECT_NAME=%s\nAPD_VERSION=%s\nSTACK=test\n' "$1" "$(cat "$APD_PLUGIN_ROOT/VERSION")" > "$P/.claude/.apd-config"
@@ -16949,6 +16957,12 @@ P=$(_p141 g2 eco "$G141_REVIEWER"); _o=$(_i141run "$P")
 _c141 "declared profile with no reviewer row, reviewer on a pin that is NOT the template's: init WARNS naming the template pin, leaves the file (HEAD said ok whenever the file matched init's private copy)" 'echo "$_o" | grep -q "code-reviewer: model: $G141_REVIEWER .*template pin is claude-zz-reviewer-9" && grep -q "^model: $G141_REVIEWER$" "$P/.claude/agents/code-reviewer.md"'
 P=$(_p141 g3 eco claude-zz-reviewer-9); _o=$(_i141run "$P")
 _c141 "declared profile with no reviewer row, reviewer AT the template pin: ok (template pin), not a warn" 'echo "$_o" | grep -q "code-reviewer (template pin; profile .eco. has no reviewer row)" && ! echo "$_o" | grep -q "NOTHING manages"'
+# v8.3: with the SHIPPED table (a reviewer row in every profile) the declared profile owns code-reviewer, and
+# `apd profile` is what moves a stale reviewer to the current pin — the path a generation repin takes
+P=$(_p141 g4 eco claude-opus-5-5); _o=$( ( cd "$P" && APD_PROJECT_DIR="$P" bash "$APD_PLUGIN_ROOT/bin/core/apd-init" --quick 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
+_c141 "shipped table, declared profile: init says the profile manages code-reviewer and leaves the file alone (no warn)" 'echo "$_o" | grep -q "code-reviewer (model managed by profile .eco.)" && ! echo "$_o" | grep -q "NOTHING manages" && grep -q "^model: claude-opus-5-5$" "$P/.claude/agents/code-reviewer.md"'
+( cd "$P" && APD_PROJECT_DIR="$P" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-model-profile" eco >/dev/null 2>&1 )
+_c141 "… and apd profile eco moves code-reviewer from the stale pin to the reviewer template's pin and effort" 'grep -q "^model: $G141_REVIEWER$" "$P/.claude/agents/code-reviewer.md" && grep -q "^effort: $(_eff141 "$G141_T/reviewer-template.md")$" "$P/.claude/agents/code-reviewer.md"'
 rm -rf "$G141_W"
 
 section "142. maxTurns is enforced again (CC ≥ 2.1.246, re-measured 2026-10-01 on 2.1.286): every surface that said no-op says partial + resume"

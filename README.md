@@ -107,10 +107,10 @@ See [Getting Started](GETTING-STARTED.md) for both walkthroughs.
 | Role | Model (template pin, full id) | Effort | Responsibility |
 |------|------|--------|----------------|
 | **Orchestrator** | your session's model — not APD-managed | — | Coordinates pipeline, writes spec, dispatches agents, commits |
-| **Builder** | `claude-sonnet-5-5` | xhigh | Implements code per spec, scoped to specific files |
-| **Reviewer** | `claude-opus-5-5` | max | Finds bugs, security issues, edge cases (read-only) |
-| **Adversarial Reviewer** | `claude-sonnet-5-5` | max | Context-free review — no spec, no CLAUDE.md (`omitClaudeMd`, v7.2), fresh perspective; one tier down on purpose |
-| **Supervisor** | `claude-opus-5-5` | max | Judges the FINAL diff after every fix, before the verifier (every profile since v7.0) |
+| **Builder** | `claude-sonnet-5-6` | xhigh | Implements code per spec, scoped to specific files |
+| **Reviewer** | `claude-opus-5-6` | max | Finds bugs, security issues, edge cases (read-only) |
+| **Adversarial Reviewer** | `claude-sonnet-5-6` | max | Context-free review — no spec, no CLAUDE.md (`omitClaudeMd`, v7.2), fresh perspective; one tier down on purpose |
+| **Supervisor** | `claude-opus-5-6` | max | Judges the FINAL diff after every fix, before the verifier (every profile since v7.0) |
 | **Verifier** | — | — | Script: build + test + spec traceability check |
 
 Model and effort per agent are per-project settings — and since v6.16 they are switchable as named profiles.
@@ -121,11 +121,11 @@ The model raises the average. APD guarantees the floor. The profile chooses what
 
 One command switches every pipeline agent's model/effort between named profiles:
 
-| Profile | Builders / Reviewer | Adversarial | Supervisor | When |
-|---------|--------------------|-------------|------------|------|
-| `burn` | `claude-opus-5-5` / max | `claude-sonnet-5-5` / max | `claude-opus-5-5` / max | Launch-critical features — maximum quality, cost ignored |
-| `cruise` | `claude-opus-5-5` / high | `claude-sonnet-5-5` / max | `claude-opus-5-5` / max | Daily default — strong builders, balanced cost |
-| `eco` | `claude-sonnet-5-5` / xhigh | `claude-sonnet-5-5` / max | `claude-opus-5-5` / max | Small, well-scoped tasks, copy fixes, Lean runs |
+| Profile | Builders | Reviewer | Adversarial | Supervisor | When |
+|---------|----------|----------|-------------|------------|------|
+| `burn` | `claude-opus-5-6` / max | `claude-opus-5-6` / max | `claude-sonnet-5-6` / max | `claude-opus-5-6` / max | Launch-critical features — maximum quality, cost ignored |
+| `cruise` | `claude-opus-5-6` / high | `claude-opus-5-6` / max | `claude-sonnet-5-6` / max | `claude-opus-5-6` / max | Daily default — strong builders, balanced cost |
+| `eco` | `claude-sonnet-5-6` / xhigh | `claude-opus-5-6` / max | `claude-sonnet-5-6` / max | `claude-opus-5-6` / max | Small, well-scoped tasks, copy fixes, Lean runs |
 
 (`plugins/apd/templates/model-profiles.conf` is the authority; this table is checked against it by the test suite.)
 

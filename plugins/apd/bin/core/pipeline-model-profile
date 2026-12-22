@@ -104,6 +104,9 @@ _role_for() {
 # skill calls it "the one agent where shortcuts matter", yet no profile carries
 # a reviewer row, so every apply dragged it to the builder tier. A profile
 # default overriding an explicit, deliberate template value is backwards.
+# (v8.3: the shipped profiles now carry a `reviewer` row at the template's own
+# pin and effort, so a repin reaches code-reviewer; the rule still holds for a
+# project table without one.)
 #
 # The rule is now uniform, so the same trap cannot appear when a new named role
 # is added: name a role in the conf and the profile owns it; leave it out and
