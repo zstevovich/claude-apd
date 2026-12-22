@@ -186,6 +186,13 @@ func TestBash(t *testing.T) {
 		"bash plugins/apd/bin/core/pipeline-report",
 		"bash plugins/apd/bin/core/pipeline-report-models",
 		"/x/plugins/apd/bin/core/pipeline-report-models --days 0",
+		// the name in another case: the same script on a case-insensitive file system
+		"bash .claude/bin/APD pipeline show spec",
+		"bash .claude/bin/Apd report",
+		"bash plugins/apd/bin/core/PIPELINE-ADVANCE show spec",
+		"bash plugins/apd/bin/core/Pipeline-Report",
+		"bash plugins/apd/bin/core/PIPELINE-REPORT-turns",
+		"bash plugins/apd/bin/core/PIPELINE-report-models",
 		// sanctioned read paths
 		"bash .claude/bin/apd pipeline show spec",
 		"bash .claude/bin/apd report",

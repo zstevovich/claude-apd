@@ -289,7 +289,9 @@ func (j *judge) blindCommand(words []string) {
 	prints := func(s string) bool { return in(s, "show", "status", "metrics", "report", "stats") || unknown(s) }
 	for i, w := range words {
 		next, after := at(i+1), at(i+2)
-		switch b := base(w); {
+		// the name in lower case: a case-insensitive file system (macOS by default) runs
+		// `.claude/bin/APD` and `PIPELINE-ADVANCE` as the same scripts
+		switch b := strings.ToLower(base(w)); {
 		case b == "apd" && (in(next, "report", "rp") || unknown(next)):
 			j.deny("pipeline state via `apd "+next+"`", "cmd:apd report")
 		case b == "apd" && in(next, "pipeline", "pl") && prints(after):

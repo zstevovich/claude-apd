@@ -313,6 +313,7 @@ muts=[
  ('blind: pipeline-advance run directly','internal/specblind/judge.go','\t\tcase b == "pipeline-advance" && prints(next):','\t\tcase false:'),
  ('blind: pipeline-report run directly','internal/specblind/judge.go','\t\tcase strings.HasPrefix(b, "pipeline-report"):','\t\tcase false:'),
  ('blind: pipeline-report-models (v8.3) — exact names only','internal/specblind/judge.go','\t\tcase strings.HasPrefix(b, "pipeline-report"):','\t\tcase b == "pipeline-report" || b == "pipeline-report-turns":'),
+ ('blind: command names compared in their own case','internal/specblind/judge.go','\t\tswitch b := strings.ToLower(base(w)); {','\t\tswitch b := base(w); {'),
  ('blind: the raw word as the shell reads it','internal/specblind/judge.go','\t\tg := gtok(strings.ToLower(raw))\n\t\tj.named(g, plain)\n','\t\tg := gtok(strings.ToLower(raw))\n'),
  ('blind: redirection and loop words by name','internal/specblind/judge.go','\t\tg := gtok(strings.ToLower(cand))\n\t\tj.named(g, cand)\n','\t\tg := gtok(strings.ToLower(cand))\n'),
  ('blind: a pattern behind a name for the root','internal/specblind/judge.go','\tif a != written && isGlob(a) {','\tif false {'),
