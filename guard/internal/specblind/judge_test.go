@@ -184,6 +184,8 @@ func TestBash(t *testing.T) {
 		"apd pipeline $what",
 		"bash plugins/apd/bin/core/pipeline-advance show spec",
 		"bash plugins/apd/bin/core/pipeline-report",
+		"bash plugins/apd/bin/core/pipeline-report-models",
+		"/x/plugins/apd/bin/core/pipeline-report-models --days 0",
 		// sanctioned read paths
 		"bash .claude/bin/apd pipeline show spec",
 		"bash .claude/bin/apd report",

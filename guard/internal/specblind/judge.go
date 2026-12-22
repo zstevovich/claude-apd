@@ -296,7 +296,8 @@ func (j *judge) blindCommand(words []string) {
 			j.deny("pipeline state via `apd "+next+" "+after+"`", "cmd:pipeline "+after)
 		case b == "pipeline-advance" && prints(next):
 			j.deny("pipeline state via `pipeline-advance "+next+"`", "cmd:pipeline "+next)
-		case b == "pipeline-report" || b == "pipeline-report-turns":
+		case strings.HasPrefix(b, "pipeline-report"):
+			// every report script: pipeline-report-models (v8.3) reads the memory dir too
 			j.deny("pipeline state via `"+b+"`", "cmd:apd report")
 		}
 	}

@@ -84,11 +84,24 @@ fi
   _ga_effort() { case "$1" in low|medium|high|xhigh|max) return 0 ;; esac; return 1; }
   f=""
   _ga_tok "$SUB_TYPE" && f="agent=$SUB_TYPE"
-  if _ga_tok "$BY_AGENT"; then f="$f by=$BY_AGENT"; else f="$f by=orchestrator"; fi
+  # no caller agent in the payload = the orchestrator asked; a caller name that
+  # fails the check is an agent all the same, recorded as unknown, never as the
+  # orchestrator
+  if [ -z "$BY_AGENT" ]; then f="$f by=orchestrator"; elif _ga_tok "$BY_AGENT"; then f="$f by=$BY_AGENT"; else f="$f by=unknown"; fi
   _ga_model "$BY_MODEL" && f="$f model=$BY_MODEL"
   _ga_effort "$BY_EFFORT" && f="$f effort=$BY_EFFORT"
-  _ev_write "$(_ev_run)" "$(_ev_task)" request "${f# }"
-) || true
+  _ev_write_hook "$(_ev_run)" "$(_ev_task)" request "${f# }"
+) </dev/null &
+# Beside the hook, never in its way: waited for at most ~2 s, then ended. A FIFO
+# swapped in under the log after the writer's check blocks the open forever, and
+# a PreToolUse hook that runs out of time is cancelled with the dispatch let
+# through — a budget refusal turned into an allowed dispatch (audit-83b Q2).
+_ga_ev=$!; _ga_i=0
+while kill -0 "$_ga_ev" 2>/dev/null; do
+  if [ "$_ga_i" -ge 40 ]; then pkill -9 -P "$_ga_ev" 2>/dev/null || true; kill -9 "$_ga_ev" 2>/dev/null || true; break; fi
+  if sleep 0.05 2>/dev/null; then _ga_i=$((_ga_i + 1)); else sleep 1; _ga_i=$((_ga_i + 20)); fi
+done
+wait "$_ga_ev" 2>/dev/null || true
 source "$(dirname "$0")/../lib/agent-scope.sh"
 source "$(dirname "$0")/../lib/dispatch-budget.sh"
 # Review resume (opt-in): before this dispatch goes ahead, keep a copy of what

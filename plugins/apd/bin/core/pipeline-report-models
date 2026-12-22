@@ -2,7 +2,7 @@
 # APD Model Report (v8.3) — what each agent RAN on next to what its definition
 # PINS, and what the orchestrator ran on when it asked for a dispatch.
 #
-# Reads `<memory>/pipeline-events.log` (the telemetry library), events written by
+# Reads `<memory>/pipeline-models.log` (the telemetry library), events written by
 # the hooks since v8.3:
 #   served   track-agent at SubagentStop: agent, id, model= and effort= the agent
 #            ran on (CC >= 2.1.345 puts them in the payload), pin= and
@@ -43,7 +43,7 @@ done
 case "$DAYS" in ''|*[!0-9]*) echo "  --days needs a number" >&2; exit 1 ;; esac
 DAYS=$((10#$DAYS))
 
-EV_LOG="${MEMORY_DIR:-}/pipeline-events.log"
+EV_LOG="${MEMORY_DIR:-}/pipeline-models.log"
 echo ""
 if [ "$DAYS" -gt 0 ]; then
     echo "  ${V}${B}Models — served vs pinned, last ${DAYS} days${R}"
@@ -54,7 +54,7 @@ else
 fi
 echo ""
 if [ -L "$EV_LOG" ] || [ ! -f "$EV_LOG" ] || [ ! -r "$EV_LOG" ]; then
-    echo "  ${D}No pipeline-events.log at ${EV_LOG} — nothing recorded yet.${R}"
+    echo "  ${D}No pipeline-models.log at ${EV_LOG} — nothing recorded yet.${R}"
     echo ""
     exit 0
 fi

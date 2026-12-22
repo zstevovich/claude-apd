@@ -43,9 +43,12 @@ done
 _ta_id_ok()     { local re='^[A-Za-z0-9_.:-]{1,120}$'; [[ $1 =~ $re ]]; }
 _ta_model_ok()  { local re='^[][A-Za-z0-9_.:@/-]{1,160}$'; [[ $1 =~ $re ]]; }
 _ta_effort_ok() { case "$1" in low|medium|high|xhigh|max) return 0 ;; esac; return 1; }
-# _ta_fm <file> <field> — a field of the FIRST frontmatter block only
+# _ta_fm <file> <field> — a field of the FIRST frontmatter block only, within
+# its first 200 lines (a huge definition with no closing --- took 8.9 s against
+# the hook's 3 s, audit-83b Q2)
 _ta_fm() {
   awk -v f="$2" '
+    NR > 200 { exit }
     NR == 1 && !/^---[[:space:]]*$/ { exit }
     /^---[[:space:]]*$/ { fm++; if (fm == 2) exit; next }
     fm == 1 && index($0, f ":") == 1 { v = substr($0, length(f) + 2); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }
@@ -68,8 +71,21 @@ _ta_dispatch_event() {
     _ta_model_ok "$pm" && f="$f pin=$pm"
     _ta_effort_ok "$pe" && f="$f pin_effort=$pe"
   fi
-  _ev_write "$run" "$task" served "$f"
+  _ev_write_hook "$run" "$task" served "$f"
   return 0
+}
+
+# _ta_wait <pid> — wait for the event writer at most ~2 s, then end it. It runs
+# beside the hook, never in its way: a FIFO swapped in under the log after the
+# writer's check blocks the open forever, and a hook that runs out of its 3 s is
+# cancelled with the rest of its work lost (audit-83b Q2). Ended, not orphaned.
+_ta_wait() {
+  local i=0
+  while kill -0 "$1" 2>/dev/null; do
+    if [ "$i" -ge 40 ]; then pkill -9 -P "$1" 2>/dev/null || true; kill -9 "$1" 2>/dev/null || true; break; fi
+    if sleep 0.05 2>/dev/null; then i=$((i + 1)); else sleep 1; i=$((i + 20)); fi
+  done
+  wait "$1" 2>/dev/null || true
 }
 
 if [ -z "$AGENT_TYPE" ] || [ -z "$EVENT" ]; then
@@ -230,8 +246,10 @@ case "$EVENT" in
     echo "${NOW_HUMAN}|stop|${AGENT_TYPE}|${AGENT_ID}" >> "$AGENTS_LOG"
     printf "  %s☭%s %s%s%s %sdone%s\n" "$ac" "$R" "$ac" "$AGENT_TYPE" "$R" "$D" "$R" >&2
     # v8.3 — after the ledger line, before the slow sweeps below (3 s hook
-    # limit); in a subshell, so nothing it sources or sets leaks into the rest.
-    ( _ta_dispatch_event ) || true
+    # limit); in a subshell, so nothing it sources or sets leaks into the rest,
+    # beside the hook and bounded (_ta_wait).
+    ( _ta_dispatch_event ) </dev/null &
+    _ta_wait $!
 
     # v6.3 A — zombie sweep. Surface long-running processes likely left behind
     # by the subagent (gradle daemons, polling shell loops, watchers, follow

@@ -19362,10 +19362,10 @@ _c154 "a healthy project: pipeline status prints no telemetry line and the docto
 # ---------------------------------------------------------------- 8. it decides nothing
 _c154 "telemetry.sh has no exit and returns nothing but 0 or 1 (1 only from its predicates — _ev_seen, _ev_review_counts_on and _ev_review_state_allowed — which are never a step's result)" \
     '! grep -nE "^[^#]*\bexit\b" "$G154_LIB" | grep -q . && [ "$(grep -cE "return [2-9]" "$G154_LIB")" = 0 ] && [ "$(grep -c "return 1" "$G154_LIB")" = 4 ] && [ "$(sed -n "/^_ev_seen()/,/^}/p; /^_ev_review_counts_on()/,/^}/p; /^_ev_review_state_allowed()/,/^}/p" "$G154_LIB" | grep -c "return 1")" = 4 ]'
-_c154 "nothing in the framework reads the events log back to DECIDE: its name appears in telemetry.sh, in shipped-sync.sh only as a name to keep out of git, and (v8.3) in pipeline-report-models, a read-only report (no gate, guard or hook opens it)" \
-    '[ "$(grep -rl "pipeline-events" "$APD_PLUGIN_ROOT/bin" "$REPO_ROOT/hooks" "$APD_PLUGIN_ROOT/mcp" 2>/dev/null | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "pipeline-report-models shipped-sync.sh telemetry.sh " ] && [ "$(grep -c "pipeline-events" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh")" = 1 ] && grep -q "_ss_git_exclude \"\$m\" \"pipeline-events.log\"" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh"'
-_c154 "telemetry.sh is sourced by pipeline-advance and pipeline-doctor, and (v8.3) by the two hooks that write served/request — each inside a subshell whose failure is ignored" \
-    '[ "$(grep -rl "lib/telemetry.sh" "$APD_PLUGIN_ROOT/bin" | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "guard-agent-reload pipeline-advance pipeline-doctor track-agent " ] && grep -q "^( source \"\$(dirname \"\$0\")/../lib/telemetry.sh\" || exit 0$" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" && grep -q "^) || true$" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" && grep -q "^    ( _ta_dispatch_event ) || true$" "$APD_PLUGIN_ROOT/bin/core/track-agent"'
+_c154 "nothing in the framework READS the events log back: its name appears in telemetry.sh, and in shipped-sync.sh only as a name to keep out of git (no gate, guard, report or hook opens it; the v8.3 hook events have their own file)" \
+    '[ "$(grep -rl "pipeline-events" "$APD_PLUGIN_ROOT/bin" "$REPO_ROOT/hooks" "$APD_PLUGIN_ROOT/mcp" 2>/dev/null | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "shipped-sync.sh telemetry.sh " ] && [ "$(grep -c "pipeline-events" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh")" = 1 ] && grep -q "_ss_git_exclude \"\$m\" \"pipeline-events.log\"" "$APD_PLUGIN_ROOT/bin/lib/shipped-sync.sh"'
+_c154 "telemetry.sh is sourced by pipeline-advance and pipeline-doctor, and (v8.3) by the two hooks that write served/request — each inside a subshell run beside the hook and waited for at most ~2 s" \
+    '[ "$(grep -rl "lib/telemetry.sh" "$APD_PLUGIN_ROOT/bin" | grep -v "test-codex-adapter" | sed "s#.*/##" | LC_ALL=C sort | tr "\n" " ")" = "guard-agent-reload pipeline-advance pipeline-doctor track-agent " ] && grep -q "^( source \"\$(dirname \"\$0\")/../lib/telemetry.sh\" || exit 0$" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" && grep -q "^) </dev/null &$" "$APD_PLUGIN_ROOT/bin/core/guard-agent-reload" && grep -q "^    ( _ta_dispatch_event ) </dev/null &$" "$APD_PLUGIN_ROOT/bin/core/track-agent"'
 _c154 "pipeline-advance uses an event function's result nowhere: no _ev_ call sits in an if/while/&&/|| condition" \
     '! grep -nE "(\b(if|while|elif|until)\b|&&|\|\||[!] )[^#]*\b_ev_(write|step|run_end|pass_observe|capture|archive_rollback|probe)\b" "$G154_PA" | grep -q .'
 # the metrics readers see what they saw: old 12-, 15-, 18- and 20-column rows, with and without an events log beside them
@@ -22433,8 +22433,9 @@ section "166. What each agent ran on, who asked for it, and the effort override 
 # effort; SubagentStart carries neither; CLAUDE_CODE_EFFORT_LEVEL overrode an
 # agent's `effort: low`). APD recorded none of it: the metrics row keeps the
 # orchestrator's last model, never an agent's, never an effort. Now:
-#   served   track-agent at SubagentStop → pipeline-events.log: agent, id, the
-#            served model/effort, the pin/pinned effort read from the definition
+#   served   track-agent at SubagentStop → pipeline-models.log (the hooks' own
+#            file — audit-83b F3): agent, id, the served model/effort, the
+#            pin/pinned effort read from the definition
 #   request  guard-agent-reload at PreToolUse(Agent): agent asked for, by=, the
 #            caller's model/effort — before the budget, after the reload gate
 #   apd report models   served vs pinned per agent, differences listed
@@ -22463,7 +22464,7 @@ _env166() { env -u APD_RUNTIME -u APD_AUDIT_SYNTHETIC -u APD_SKIP_RELOAD_GATE -u
 _stop166() { jq -cn "{hook_event_name:\"SubagentStop\",agent_type:\"code-reviewer\",agent_id:\"a166\"} + $2" | ( cd "$1" && _env166 APD_PROJECT_DIR="$1" APD_ZOMBIE_SWEEP=0 APD_AGENT_LONG_RUN_THRESHOLD_SEC=0 bash "$G166_TA" > "$1.out" 2>&1 ); echo $? > "$1.rc"; }
 # _req166 <project> <jq object merged into the payload> — PreToolUse(Agent) through the CC adapter
 _req166() { jq -cn "{hook_event_name:\"PreToolUse\",tool_name:\"Agent\",tool_input:{subagent_type:\"code-reviewer\"}} + $2" | ( cd "$1" && _env166 APD_PROJECT_DIR="$1" bash "$G166_GA" > "$1.out" 2>&1 ); echo $? > "$1.rc"; }
-_ev166() { grep "|$2|" "$1/.claude/memory/pipeline-events.log" 2>/dev/null; }
+_ev166() { grep "|$2|" "$1/.claude/memory/pipeline-models.log" 2>/dev/null; }
 _n166() { _ev166 "$1" "$2" | wc -l | tr -d ' '; }
 _rc166() { [ "$(cat "$1.rc" 2>/dev/null)" = "$2" ]; }
 _stopped166() { grep -q "|stop|${2:-code-reviewer}|a166$" "$1/.apd/pipeline/.agents" 2>/dev/null; }
@@ -22480,7 +22481,7 @@ _c166 "an older Claude Code that sends neither: the event leaves model and effor
     '_ev166 "$G166_B" served | grep -q " agent=code-reviewer id=a166 pin=claude-opus-5-6 pin_effort=max|" && ! _ev166 "$G166_B" served | grep -qE " (model|effort)=" && _stopped166 "$G166_B"'
 G166_C=$(_mk166 c); _stop166 "$G166_C" '{model:"opus 5.6 $(id)",effort:{level:"ultra"}}'
 _c166 "a model with a space or a substitution, an effort outside low…max: both left out, the event is one line, the stop recorded" \
-    '[ "$(_n166 "$G166_C" served)" = 1 ] && ! grep -qE " (model|effort)=|id\)" "$G166_C/.claude/memory/pipeline-events.log" && _stopped166 "$G166_C" && _rc166 "$G166_C" 0'
+    '[ "$(_n166 "$G166_C" served)" = 1 ] && ! grep -qE " (model|effort)=|id\)" "$G166_C/.claude/memory/pipeline-models.log" && _stopped166 "$G166_C" && _rc166 "$G166_C" 0'
 G166_C2=$(_mk166 c2); _stop166 "$G166_C2" '{model:{id:"claude-opus-5-6"},effort:"high"}'
 _c166 "a model that is an object, an effort that is a string: jq cannot read them, both left out — and the adapter (set -e) still records the stop" \
     '_stopped166 "$G166_C2" && _ev166 "$G166_C2" served | grep -q " id=a166 pin=" && ! _ev166 "$G166_C2" served | grep -qE " (model|effort)=" && _rc166 "$G166_C2" 0'
@@ -22509,9 +22510,12 @@ G166_H=$(_mk166 h "APD-VERIFY-TEST"); _stop166 "$G166_H" '{model:"claude-opus-5-
 G166_H2=$(_mk166 h2); G166_X=APD_AUDIT_SYNTHETIC=1 _stop166 "$G166_H2" '{model:"claude-opus-5-6",effort:{level:"high"}}'; G166_X=""
 _c166 "the verify self-test task and APD_AUDIT_SYNTHETIC=1 write no served event (the same exclusion as every telemetry event)" \
     '! _ev166 "$G166_H" served >/dev/null && ! _ev166 "$G166_H2" served >/dev/null && _stopped166 "$G166_H" && _stopped166 "$G166_H2"'
-G166_I=$(_mk166 i); mkdir "$G166_I/.claude/memory/pipeline-events.log"; _stop166 "$G166_I" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+G166_I=$(_mk166 i); mkdir "$G166_I/.claude/memory/pipeline-models.log"; _stop166 "$G166_I" '{model:"claude-opus-5-6",effort:{level:"high"}}'
 _c166 "an event log that cannot be written: the hook still exits 0 with the stop on record, and says the telemetry is missing" \
-    '_rc166 "$G166_I" 0 && _stopped166 "$G166_I" && grep -q "WARN: telemetry" "$G166_I.out"'
+    '_rc166 "$G166_I" 0 && _stopped166 "$G166_I" && grep -q "WARN: telemetry — pipeline-models.log was not written" "$G166_I.out"'
+G166_I3=$(_mk166 i3); mkfifo "$G166_I3/.claude/memory/pipeline-models.log"; _stop166 "$G166_I3" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "… a FIFO standing at the hooks' file is never opened: refused at once with the warning, the stop on record" \
+    '_rc166 "$G166_I3" 0 && _stopped166 "$G166_I3" && grep -q "WARN: telemetry — pipeline-models.log was not written (.*not a regular file)" "$G166_I3.out"'
 
 # ---- 2. request: who asked for the dispatch, on which model and effort
 G166_J=$(_mk166 j); _req166 "$G166_J" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
@@ -22521,8 +22525,8 @@ G166_K=$(_mk166 k); _req166 "$G166_K" '{agent_type:"builder-x",model:"claude-son
 _c166 "a payload that names an agent (a nested dispatch): by= is that agent, its model and effort recorded" \
     '_ev166 "$G166_K" request | grep -q " agent=code-reviewer by=builder-x model=claude-sonnet-5-6 effort=high|"'
 G166_K2=$(_mk166 k2); _req166 "$G166_K2" '{agent_type:"x y",model:"a|b",effort:{level:"turbo"}}'
-_c166 "malformed caller fields: by= falls back to orchestrator, model and effort left out, the line stays one event" \
-    '[ "$(_n166 "$G166_K2" request)" = 1 ] && _ev166 "$G166_K2" request | grep -q " agent=code-reviewer by=orchestrator|Task 166$" && _rc166 "$G166_K2" 0'
+_c166 "malformed caller fields: by=unknown (an agent asked, never recorded as the orchestrator), model and effort left out, the line stays one event" \
+    '[ "$(_n166 "$G166_K2" request)" = 1 ] && _ev166 "$G166_K2" request | grep -q " agent=code-reviewer by=unknown|Task 166$" && _rc166 "$G166_K2" 0'
 G166_K3=$(_mk166 k3); printf 'not json' | ( cd "$G166_K3" && _env166 APD_PROJECT_DIR="$G166_K3" bash "$G166_GA" > "$G166_K3.out" 2>&1 ); echo $? > "$G166_K3.rc"
 printf '"a string"' | ( cd "$G166_K3" && _env166 APD_PROJECT_DIR="$G166_K3" bash "$G166_GA" >> "$G166_K3.out" 2>&1 ); echo $? >> "$G166_K3.rc"
 _c166 "a PreToolUse payload jq cannot read (not JSON, or JSON that is not an object): the dispatch still goes ahead — exit 0 both times" \
@@ -22541,9 +22545,91 @@ _c166 "a dispatch the budget refuses: still exit 2, and its request is on record
 G166_N=$(_mk166 n); rm -f "$G166_N/.apd/pipeline/spec.done"; _req166 "$G166_N" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
 _c166 "no run on record: no request event, the dispatch goes ahead" \
     '_rc166 "$G166_N" 0 && ! _ev166 "$G166_N" request >/dev/null'
-G166_O=$(_mk166 o); mkdir "$G166_O/.claude/memory/pipeline-events.log"; _req166 "$G166_O" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
+G166_O=$(_mk166 o); mkdir "$G166_O/.claude/memory/pipeline-models.log"; _req166 "$G166_O" '{model:"claude-opus-5-6",effort:{level:"xhigh"}}'
 _c166 "an event log that cannot be written: the dispatch still goes ahead (exit 0)" \
     '_rc166 "$G166_O" 0'
+
+# ---- 2b. audit-83b: the hooks' own file, argument sizes, an old jq, a writer that blocks, the report for the blind role
+_c166 "the hook events have their own file: neither hook writes pipeline-events.log (a hook's line landed inside a long pipeline-advance line written in pieces — F3)" \
+    '[ "$(_n166 "$G166_A" served)" = 2 ] && [ "$(_n166 "$G166_J" request)" = 1 ] && [ ! -e "$G166_A/.claude/memory/pipeline-events.log" ] && [ ! -e "$G166_J/.claude/memory/pipeline-events.log" ]'
+G166_TL=$(_mk166 tl "$(printf 'x%.0s' $(seq 1 300))"); _stop166 "$G166_TL" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "… a hook line carries the task cut to 120 characters, so it stays short of a split write" \
+    '[ "$(_ev166 "$G166_TL" served | awk -F"|" "{print length(\$NF)}")" = 120 ]'
+# a payload too large for an argument: built in a file, never on jq's own command line
+# _big166 <file> <event> <model|agent|effort> <bytes> — that one field <bytes> long
+_big166() {
+    local m=claude-opus-5-6 a=builder-x e=high v; v=$(head -c "$4" /dev/zero | tr '\0' a)
+    case "$3" in model) m=$v ;; agent) a=$v ;; effort) e=$v ;; esac
+    printf '{"hook_event_name":"%s","tool_name":"Agent","tool_input":{"subagent_type":"code-reviewer"},"agent_type":"%s","agent_id":"a166","model":"%s","effort":{"level":"%s"}}' "$2" "$a" "$m" "$e" > "$1"
+}
+G166_BG=$(_mk166 bg); printf '2026-12-22 10:00:00 | apd-profile cruise | agents: code-reviewer\n' > "$G166_BG/.apd/.pending-reload"
+G166_BGR=""
+for G166_F2 in model agent effort; do
+    _big166 "$G166_T/bg.json" PreToolUse "$G166_F2" 1100000
+    ( cd "$G166_BG" && _env166 APD_PROJECT_DIR="$G166_BG" bash "$G166_GA" < "$G166_T/bg.json" > "$G166_BG.out" 2>&1 ); G166_BGR="$G166_BGR$? "
+done
+_c166 "a 1.1 MB model, caller name or effort in the payload with the reload marker standing: still exit 2 each time — the adapter cuts each value, a failed exec is not a refusal (F1)" \
+    '[ "$G166_BGR" = "2 2 2 " ]'
+G166_BG2=$(_mk166 bg2); _req166 "$G166_BG2" "{agent_type:\"$(printf 'b%.0s' $(seq 1 200))\",model:\"claude-opus-5-6\",effort:{level:\"high\"}}"
+_c166 "… a caller name past the 120 the core accepts is cut to 121, still refused there: by=unknown, never by=orchestrator" \
+    '_ev166 "$G166_BG2" request | grep -q " agent=code-reviewer by=unknown model=claude-opus-5-6 effort=high|"'
+# the cut itself, on any platform: the adapter beside a stand-in core that reports the lengths it was handed
+mkdir -p "$G166_T/cut/adapter/cc" "$G166_T/cut/core"; cp "$G166_TA" "$G166_T/cut/adapter/cc/track-agent"
+printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do case "$1" in --served-model) printf "m=%%s\\n" "${#2}";; --served-effort) printf "e=%%s\\n" "${#2}";; esac; shift; done\n' > "$G166_T/cut/core/track-agent"; chmod +x "$G166_T/cut/core/track-agent"
+_big166 "$G166_T/cut.json" SubagentStop model 100000
+G166_CUT=$( ( cd "$G166_T" && bash "$G166_T/cut/adapter/cc/track-agent" < "$G166_T/cut.json" ) 2>/dev/null | tr "\n" " ")
+_big166 "$G166_T/cut.json" SubagentStop effort 100000
+G166_CUT="$G166_CUT$( ( cd "$G166_T" && bash "$G166_T/cut/adapter/cc/track-agent" < "$G166_T/cut.json" ) 2>/dev/null | tr "\n" " ")"
+_c166 "… the track-agent adapter hands the core at most 161 characters of model and 17 of effort" \
+    '[ "$G166_CUT" = "m=161 e=4 m=15 e=17 " ]'
+# a jq older than 1.5: no `try`, a parse error
+mkdir -p "$G166_T/oldjq"; G166_JQ=$(command -v jq)
+printf '#!/bin/bash\ncase "$*" in *try*) echo "jq: error: syntax error" >&2; exit 3 ;; esac\nexec "%s" "$@"\n' "$G166_JQ" > "$G166_T/oldjq/jq"; chmod +x "$G166_T/oldjq/jq"
+G166_OJ=$(_mk166 oj); G166_X="PATH=$G166_T/oldjq:$PATH" _stop166 "$G166_OJ" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+G166_OJ2=$(_mk166 oj2); printf '2026-12-22 10:00:00 | apd-profile cruise | agents: code-reviewer\n' > "$G166_OJ2/.apd/.pending-reload"
+G166_X="PATH=$G166_T/oldjq:$PATH" _req166 "$G166_OJ2" '{model:"claude-opus-5-6",effort:{level:"high"}}'; G166_X=""
+_c166 "a jq that cannot read try (older than 1.5): the stop is recorded, exit 0, served without model/effort; the reload gate still refuses (F2)" \
+    '_stopped166 "$G166_OJ" && _rc166 "$G166_OJ" 0 && ! _ev166 "$G166_OJ" served | grep -qE " (model|effort)=" && _rc166 "$G166_OJ2" 2'
+# a writer that blocks: a copy of the scripts whose hook writer opens a FIFO no one reads (what a FIFO swapped in
+# under the log after the writer's check does); the hook is run under a 10 s alarm so a missing bound fails, not hangs
+mkdir -p "$G166_T/blk/plugins/apd"; cp -R "$APD_PLUGIN_ROOT/bin" "$G166_T/blk/plugins/apd/bin" 2>/dev/null; rm -rf "$G166_T/blk/plugins/apd/bin/compiled"
+cp "$APD_PLUGIN_ROOT/VERSION" "$G166_T/blk/plugins/apd/VERSION" 2>/dev/null
+# (with G166_CHILD set, the writer waits in a CHILD process instead, which must be ended with it)
+printf '_ev_write_hook() { if [ -n "${G166_CHILD:-}" ]; then sh -c "sleep 4; touch \"$MEMORY_DIR/late\""; return; fi; local f="$MEMORY_DIR/blk.fifo"; rm -f "$f"; mkfifo "$f"; printf x >> "$f"; }\n' >> "$G166_T/blk/plugins/apd/bin/lib/telemetry.sh"
+# _blk166 <project> <fifo out> — is any writer still blocked on the FIFO? (one would hand a reader its x)
+_blk166() { [ -p "$1/.claude/memory/blk.fifo" ] || return 1; cat "$1/.claude/memory/blk.fifo" > "$2" 2>/dev/null & local c=$!; sleep 1; kill "$c" 2>/dev/null; wait "$c" 2>/dev/null; [ ! -s "$2" ]; }
+G166_W1=$(_mk166 w1); G166_W1S=$(date +%s)
+jq -cn '{hook_event_name:"SubagentStop",agent_type:"code-reviewer",agent_id:"a166",model:"claude-opus-5-6",effort:{level:"high"}}' | ( cd "$G166_W1" && _env166 APD_PROJECT_DIR="$G166_W1" APD_ZOMBIE_SWEEP=0 APD_AGENT_LONG_RUN_THRESHOLD_SEC=0 perl -e 'alarm 10; exec @ARGV' bash "$G166_T/blk/plugins/apd/bin/adapter/cc/track-agent" > "$G166_W1.out" 2>&1 ); echo $? > "$G166_W1.rc"; G166_W1E=$(( $(date +%s) - G166_W1S ))
+_c166 "a served writer that blocks on its open: the hook still ends (exit 0, the stop on record) within its bound, and the writer is ended, not left behind (Q2)" \
+    '_rc166 "$G166_W1" 0 && _stopped166 "$G166_W1" && [ "$G166_W1E" -le 6 ] && _blk166 "$G166_W1" "$G166_T/w1.read"'
+G166_W3=$(_mk166 w3)
+jq -cn '{hook_event_name:"SubagentStop",agent_type:"code-reviewer",agent_id:"a166",model:"claude-opus-5-6",effort:{level:"high"}}' | ( cd "$G166_W3" && _env166 G166_CHILD=1 APD_PROJECT_DIR="$G166_W3" APD_ZOMBIE_SWEEP=0 APD_AGENT_LONG_RUN_THRESHOLD_SEC=0 perl -e 'alarm 10; exec @ARGV' bash "$G166_T/blk/plugins/apd/bin/adapter/cc/track-agent" > "$G166_W3.out" 2>&1 ); echo $? > "$G166_W3.rc"; sleep 3
+_c166 "… a writer waiting in a child process: the child is ended with it, nothing it would do later happens" \
+    '_rc166 "$G166_W3" 0 && _stopped166 "$G166_W3" && [ ! -e "$G166_W3/.claude/memory/late" ]'
+G166_W2=$(_mk166 w2)
+printf '## Task\ndispatch_budget: reviewer=0\n' > "$G166_W2/.apd/pipeline/spec-card.md"
+shasum -a 256 "$G166_W2/.apd/pipeline/spec-card.md" | cut -d' ' -f1 > "$G166_W2/.apd/pipeline/.spec-hash"
+printf 'code-reviewer|reviewer\n' > "$G166_W2/.apd/pipeline/.dispatch-classes"
+G166_W2S=$(date +%s)
+jq -cn '{hook_event_name:"PreToolUse",tool_name:"Agent",tool_input:{subagent_type:"code-reviewer"},model:"claude-opus-5-6",effort:{level:"xhigh"}}' | ( cd "$G166_W2" && _env166 APD_PROJECT_DIR="$G166_W2" perl -e 'alarm 10; exec @ARGV' bash "$G166_T/blk/plugins/apd/bin/adapter/cc/guard-agent-reload" > "$G166_W2.out" 2>&1 ); echo $? > "$G166_W2.rc"; G166_W2E=$(( $(date +%s) - G166_W2S ))
+_c166 "a request writer that blocks: the budget still refuses (exit 2) within the bound — a hung PreToolUse hook is cancelled with the dispatch let through — and the writer is ended (Q2)" \
+    '_rc166 "$G166_W2" 2 && [ "$G166_W2E" -le 6 ] && _blk166 "$G166_W2" "$G166_T/w2.read"'
+G166_FM=$(_mk166 fm)
+{ printf -- '---\nname: code-reviewer\n'; for G166_I2 in $(seq 1 230); do printf 'x%s: y\n' "$G166_I2"; done; printf 'model: claude-opus-5-6\n---\nbody\n'; } > "$G166_FM/.claude/agents/code-reviewer.md"
+_stop166 "$G166_FM" '{model:"claude-opus-5-6",effort:{level:"high"}}'
+_c166 "the pin is read from the first 200 lines of a definition only (a huge one with no closing --- outran the 3 s hook — Q2)" \
+    '_ev166 "$G166_FM" served | grep -q " effort=high|" && ! _ev166 "$G166_FM" served | grep -q " pin="'
+G166_SBP=$(_mk166 sbp)
+_sbr166() { ( cd "$G166_SBP" && APD_PROJECT_DIR="$G166_SBP" bash "$APD_PLUGIN_ROOT/bin/core/guard-spec-blind" --agent-type adversarial-reviewer --command "$1" ) >/dev/null 2>&1; echo $?; }
+_c166 "the adversarial reviewer may not run pipeline-report-models (it prints the run's agents, who asked, and task names), as it may not run the other reports (Q4)" \
+    '[ "$(_sbr166 "bash $APD_PLUGIN_ROOT/bin/core/pipeline-report-models")" = 2 ] && [ "$(_sbr166 "bash $APD_PLUGIN_ROOT/bin/core/pipeline-report-turns")" = 2 ] && [ "$(_sbr166 "ls src")" = 0 ]'
+G166_GI=$(_mk166 gi); ( cd "$G166_GI" && git init -q . ) 2>/dev/null
+( cd "$G166_GI" && APD_PROJECT_DIR="$G166_GI" bash -c 'source "$1/bin/lib/resolve-project.sh"; source "$1/bin/lib/shipped-sync.sh"; _ss_exclude_telemetry' _ "$APD_PLUGIN_ROOT" ) >/dev/null 2>&1
+_c166 "the hooks' file is kept out of git like the events log: init's local exclude and the shipped gitignore entries name it" \
+    'grep -qxF "/.claude/memory/pipeline-models.log" "$G166_GI/.git/info/exclude" && grep -qxF ".claude/memory/pipeline-models.log" "$APD_PLUGIN_ROOT/templates/gitignore-entries.txt" && grep -qxF ".apd/memory/pipeline-models.log" "$APD_PLUGIN_ROOT/templates/gitignore-entries.txt"'
+G166_PR=$(_mk166 pr); mkdir "$G166_PR/.claude/memory/pipeline-models.log"
+_c166 "status and doctor name the hooks' file when it cannot be written" \
+    '( cd "$G166_PR" && APD_PROJECT_DIR="$G166_PR" bash -c '"'"'source "$1/bin/lib/resolve-project.sh"; source "$1/bin/lib/telemetry.sh"; _ev_probe'"'"' _ "$APD_PLUGIN_ROOT" ) 2>/dev/null | grep -q "telemetry: pipeline-models.log cannot be written"'
 
 # ---- 3. apd report models
 G166_R=$(_mk166 r); G166_NOW=$(date +"%Y-%m-%d %H:%M:%S")
@@ -22556,7 +22642,7 @@ G166_R=$(_mk166 r); G166_NOW=$(date +"%Y-%m-%d %H:%M:%S")
     printf '2020-01-01 10:00:00|v1|1577872800|served|rt=cc agent=ag-f id=6 model=claude-opus-5 effort=max pin=claude-opus-5 pin_effort=max|T0\n'
     printf '%s|v1|1796200000|request|rt=cc agent=ag-a by=orchestrator model=claude-opus-5-6 effort=xhigh|T1\n' "$G166_NOW"
     printf '%s|v1|1796200000|advance|rt=cc step=builder|T1\n' "$G166_NOW"
-} > "$G166_R/.claude/memory/pipeline-events.log"
+} > "$G166_R/.claude/memory/pipeline-models.log"
 _rm166() { ( cd "$1" && _env166 APD_PROJECT_DIR="$1" bash "$G166_RP" models "${@:2}" 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g'; }
 G166_OUT=$(_rm166 "$G166_R")
 _c166 "report models: a [1m] suffix is not a difference" \
@@ -22575,7 +22661,7 @@ _c166 "… an event older than the window is left out; --days 0 reads every even
     '! printf "%s\n" "$G166_OUT" | grep -q "ag-f" && _rm166 "$G166_R" --days 0 | grep -qE "^  ag-f +1 "'
 G166_S=$(_mk166 s)
 _c166 "… no event log: says nothing is recorded yet, exit 0; a symlinked log is not read; --days needs a number" \
-    '_rm166 "$G166_S" | grep -q "nothing recorded yet" && ln -s "$G166_R/.claude/memory/pipeline-events.log" "$G166_S/.claude/memory/pipeline-events.log" && _rm166 "$G166_S" | grep -q "nothing recorded yet" && ! ( cd "$G166_S" && APD_PROJECT_DIR="$G166_S" bash "$G166_RP" models --days x > "$G166_S.days" 2>&1 ) && grep -q -- "--days needs a number" "$G166_S.days"'
+    '_rm166 "$G166_S" | grep -q "nothing recorded yet" && ln -s "$G166_R/.claude/memory/pipeline-models.log" "$G166_S/.claude/memory/pipeline-models.log" && _rm166 "$G166_S" | grep -q "nothing recorded yet" && ! ( cd "$G166_S" && APD_PROJECT_DIR="$G166_S" bash "$G166_RP" models --days x > "$G166_S.days" 2>&1 ) && grep -q -- "--days needs a number" "$G166_S.days"'
 
 # ---- 4. doctor: the effort override
 G166_P=$(_mk166 p); G166_HOME="$G166_T/home"; mkdir -p "$G166_HOME/.claude"
@@ -22598,7 +22684,7 @@ _c166 "telemetry.sh names the served and request events; SPEC names both, the re
 _c166 "the CC audit skill names the effort override the doctor warns on" \
     'grep -q "CLAUDE_CODE_EFFORT_LEVEL" "$REPO_ROOT/skills/apd-audit/SKILL.md"'
 _c166 "the changed scripts parse under bash and /bin/bash" \
-    'G166_R0=0; for G166_SH in bash /bin/bash; do for G166_FN in adapter/cc/track-agent core/track-agent adapter/cc/guard-agent-reload core/guard-agent-reload core/pipeline-report core/pipeline-report-models core/pipeline-doctor; do "$G166_SH" -n "$APD_PLUGIN_ROOT/bin/$G166_FN" 2>/dev/null || G166_R0=1; done; done; [ "$G166_R0" = 0 ]'
+    'G166_R0=0; for G166_SH in bash /bin/bash; do for G166_FN in adapter/cc/track-agent core/track-agent adapter/cc/guard-agent-reload core/guard-agent-reload core/pipeline-report core/pipeline-report-models core/pipeline-doctor lib/telemetry.sh lib/shipped-sync.sh; do "$G166_SH" -n "$APD_PLUGIN_ROOT/bin/$G166_FN" 2>/dev/null || G166_R0=1; done; done; [ "$G166_R0" = 0 ]'
 rm -rf "$G166_T"
 
 section "Summary"

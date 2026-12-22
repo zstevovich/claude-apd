@@ -30,9 +30,13 @@ case "$SUB_TYPE" in *[!A-Za-z0-9_.:-]*) SUB_TYPE="" ;; esac
 # without it, or on an older CC, the core records nothing for them.
 BY_ARGS=()
 if command -v jq >/dev/null 2>&1; then
-  BY_ARGS=(--by-model "$(printf '%s' "$INPUT" | jq -r 'try (.model | strings) catch empty' 2>/dev/null || true)"
-           --by-effort "$(printf '%s' "$INPUT" | jq -r 'try (.effort.level | strings) catch empty' 2>/dev/null || true)"
-           --by-agent "$(printf '%s' "$INPUT" | jq -r 'try (.agent_type | strings) catch empty' 2>/dev/null || true)")
+  # each cut to one character past what the core accepts (refused there all the
+  # same; an over-long caller name still reads as an agent, by=unknown): an
+  # argument of 128 KB (Linux) or a 1 MB list (macOS) made the exec fail, and a
+  # failed exec is not exit 2 — a refused dispatch went ahead (audit-83b F1)
+  BY_ARGS=(--by-model "$(printf '%s' "$INPUT" | jq -r 'try (.model | strings | .[0:161]) catch empty' 2>/dev/null || true)"
+           --by-effort "$(printf '%s' "$INPUT" | jq -r 'try (.effort.level | strings | .[0:17]) catch empty' 2>/dev/null || true)"
+           --by-agent "$(printf '%s' "$INPUT" | jq -r 'try (.agent_type | strings | .[0:121]) catch empty' 2>/dev/null || true)")
 fi
 
 if [ -n "$SUB_TYPE" ]; then

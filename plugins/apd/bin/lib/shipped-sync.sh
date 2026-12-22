@@ -494,6 +494,7 @@ _ss_exclude_telemetry() {
     local m="${MEMORY_DIR:-}"
     [ -n "$m" ] && [ -d "$m" ] || return 0
     _ss_git_exclude "$m" "pipeline-events.log" "pipeline-events.log" ""
+    _ss_git_exclude "$m" "pipeline-models.log" "pipeline-models.log" ""
     _ss_git_exclude "$m" "adversarial-rationale-rollbacks.md" "adversarial-rationale-rollbacks.md" ""
     _ss_git_exclude "$m" ".apd-ev." ".apd-ev.x" "*"
     return 0

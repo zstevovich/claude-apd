@@ -19,11 +19,16 @@
 #          adversarial-rationale-rollbacks.md carries the triage TEXT and is
 #          written only with APD_REVIEW_STATE_TELEMETRY=on — see
 #          `_ev_review_counts_on` and `_ev_review_state_on`)
-#          v8.3: served | request — written by HOOKS, not by pipeline-advance:
-#          `served` by track-agent at SubagentStop (the model and effort the
-#          agent ran on, next to the pin of its definition), `request` by
-#          guard-agent-reload at PreToolUse(Agent) (the caller's model and
-#          effort). Read by `apd report models` only.
+#          v8.3: served | request — written by HOOKS, not by pipeline-advance,
+#          and to their OWN file, `<memory>/pipeline-models.log` (same line
+#          format): `served` by track-agent at SubagentStop (the model and
+#          effort the agent ran on, next to the pin of its definition),
+#          `request` by guard-agent-reload at PreToolUse(Agent) (the caller's
+#          model and effort). Read by `apd report models` only. Their own file
+#          because a hook appends without the pipeline lock: next to a line of
+#          pipeline-advance longer than the stdio buffer (1 KB on macOS, written
+#          in pieces) a hook's line landed in the middle of it, and a torn
+#          `run-end` hides its run from `escape` (audit-83b F3).
 #
 # `review-state` is an OBSERVATION, not a pass: one line each time the
 # adversarial/supervision files on disk differ from what was last recorded
@@ -53,6 +58,7 @@ _EV_WARNED=""
 
 _ev_file()    { printf '%s' "${MEMORY_DIR:-}/pipeline-events.log"; }
 _ev_rb_file() { printf '%s' "${MEMORY_DIR:-}/adversarial-rationale-rollbacks.md"; }
+_ev_models_file() { printf '%s' "${MEMORY_DIR:-}/pipeline-models.log"; }
 
 # _ev_run / _ev_task — the identity of the run on disk (empty when no spec.done)
 _ev_run()  { head -1 "$PIPELINE_DIR/spec.done" 2>/dev/null | cut -d'|' -f1; }
@@ -87,7 +93,7 @@ _ev_unwritable() {
 # _ev_probe → one line per telemetry file that cannot be written (status, doctor)
 _ev_probe() {
     local f why
-    for f in "$(_ev_file)" "$(_ev_rb_file)"; do
+    for f in "$(_ev_file)" "$(_ev_rb_file)" "$(_ev_models_file)"; do
         # the rollbacks file is written only with the review-state switch on;
         # off, nothing depends on it and its state is not reported
         if [ "$f" = "$(_ev_rb_file)" ] && ! _ev_review_state_on; then continue; fi
@@ -128,13 +134,23 @@ _ev_write() {
     task=$(_ev_task_clean "$task")
     fields=${fields//$'\n'/ }; fields=${fields//|/ }
     rt=cc; [ "${APD_RUNTIME:-}" = "codex" ] && rt=codex
-    f=$(_ev_file)
+    f=${_EV_TARGET:-$(_ev_file)}
     line="$(date +"%Y-%m-%d %H:%M:%S")|v1|${run:-unknown}|${ev}|rt=${rt}${fields:+ $fields}|${task}"
-    if [ -z "$(_ev_unwritable)" ] && { printf '%s\n' "$line" >> "$f"; } 2>/dev/null; then
+    if [ -z "$(_ev_unwritable "$f")" ] && { printf '%s\n' "$line" >> "$f"; } 2>/dev/null; then
         return 0
     fi
-    _ev_warn
+    _ev_warn "$f"
     return 0
+}
+
+# _ev_write_hook <run> <task> <event> <fields> — a hook's event (v8.3: served,
+# request): the same line, written to pipeline-models.log, the task cut to 120
+# characters so a hook's line stays short of the 1 KB a write may be split at.
+_ev_write_hook() {
+    local _EV_TARGET t
+    _EV_TARGET=$(_ev_models_file)
+    t=$(_ev_task_clean "$2"); t=${t:0:120}
+    _ev_write "$1" "$t" "$3" "$4"
 }
 
 # _ev_tree_fields → `head=… wt=… files=N ins=N del=N untracked=N` for the working

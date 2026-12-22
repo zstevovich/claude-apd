@@ -24,7 +24,12 @@ AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty' 2>/dev/null)
 # the ledger would lose the stop it exists to write. `strings`: a number or an
 # object is not a model name. (A payload jq cannot parse at all has already
 # ended the shim at EVENT= above — unchanged.)
-MODEL=$(echo "$INPUT" | jq -r 'try (.model | strings) catch empty' 2>/dev/null)
-EFFORT=$(echo "$INPUT" | jq -r 'try (.effort.level | strings) catch empty' 2>/dev/null)
+# Cut to one character past what the core accepts: a value that long is
+# refused there all the same, and an argument of 128 KB (Linux) or the 1 MB
+# argument list (macOS) made the exec below fail — no ledger line (audit-83b F1).
+# `|| true`: a jq older than 1.5 has no `try` and ends this shim under set -e
+# (F2).
+MODEL=$(echo "$INPUT" | jq -r 'try (.model | strings | .[0:161]) catch empty' 2>/dev/null || true)
+EFFORT=$(echo "$INPUT" | jq -r 'try (.effort.level | strings | .[0:17]) catch empty' 2>/dev/null || true)
 
 exec "$CORE_DIR/track-agent" --event "$EVENT" --agent-type "$AGENT_TYPE" --agent-id "$AGENT_ID" --served-model "$MODEL" --served-effort "$EFFORT" --raw-payload "$INPUT" "$@"
