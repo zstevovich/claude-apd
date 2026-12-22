@@ -201,6 +201,8 @@ Full pipeline recap — available after any run or on demand:
 ```bash
 apd report              # Current/last run
 apd report --history    # All runs with trends and stats
+apd report turns        # Turns, duration and tokens per agent, from the transcripts
+apd report models       # The model and effort each agent ran on, next to its pin
 ```
 
 <p align="center">
