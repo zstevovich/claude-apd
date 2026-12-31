@@ -201,8 +201,9 @@ fi
 # Claude Code version
 # 2.1.139 = first release with hook `args: string[]` exec form, required by
 # hooks/hooks.json. On older CC, `args` is ignored and hooks silently no-op.
+# 2.1.295 (recommended) = first release with hook `onFailure: "block"`.
 # Hardcoded fallback only used if plugin-shipped .apd-version is unreadable.
-APD_MIN_VERSION="2.1.139"
+APD_MIN_VERSION="2.1.295"
 APD_FUNCTIONAL_VERSION="2.1.139"
 if [ -f "$APD_PLUGIN_ROOT/.apd-version" ]; then
     _PLUGIN_MIN=$(grep '^MIN_CC_VERSION=' "$APD_PLUGIN_ROOT/.apd-version" 2>/dev/null | cut -d= -f2-)

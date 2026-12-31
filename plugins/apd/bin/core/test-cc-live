@@ -1,0 +1,95 @@
+#!/bin/bash
+# APD live wiring test — drives the plugin's hooks through a REAL Claude Code
+#
+# The other suites call the guard scripts directly, so a hook that Claude Code
+# never runs still passes them: guard-lockfile carried an `if` with a list of
+# rules, which matches nothing, and no suite saw it. This one starts `claude -p`
+# on throwaway projects and looks at what happened to the call.
+#
+# NOT in CI: it needs a signed-in Claude Code and spends a few small-model turns.
+# Run it before a release that touches hooks/hooks.json or bin/adapter/cc/.
+#
+# Usage: bash bin/core/test-cc-live     (APD_LIVE_MODEL=<alias>, default haiku)
+# Exit: 0 = all pass, 1 = failures (a call the model never made is a failure of
+#       the run, reported as INCONCLUSIVE, never a pass), 77 = no claude/jq here
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$SCRIPT_DIR/../lib/style.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+command -v claude >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP: needs claude and jq"; exit 77; }
+
+T="$(mktemp -d -t apd-live.XXXXXX)" || exit 1
+T="$(cd "$T" && pwd -P)"
+trap 'rm -rf "$T"' EXIT
+MODEL="${APD_LIVE_MODEL:-haiku}"
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "  ${G}✓${R} $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "  ${RED}✗${R} $1"; }
+
+# _proj <name> — an APD project with one scoped builder
+_proj() {
+    local d="$T/$1"
+    mkdir -p "$d/.apd/pipeline" "$d/.claude/memory" "$d/.claude/agents" "$d/docs" "$d/src" "$d/other"
+    git -C "$d" init -q
+    printf 'PROJECT_NAME=live\n' > "$d/.apd/config"; echo "# live" > "$d/CLAUDE.md"
+    printf -- '---\nname: live-builder\ndescription: writes the files it is asked for\ntools: Write\nmodel: %s\nscope:\n  - src/\n---\nMake the tool calls you are given, each once. Do not retry a refused call.\n' "$MODEL" > "$d/.claude/agents/live-builder.md"
+}
+# _run <project> <plugin dir> <prompt>
+_run() {
+    ( cd "$T/$1" && exec env -u APD_PROJECT_DIR -u CLAUDE_PROJECT_DIR APD_STALL_WATCH=off APD_ORPHAN_WARN=off \
+        claude -p "This is a test of tool-call hooks in a throwaway folder. $3 Make each call exactly once, also when an earlier one is refused, and never retry. Then say done." \
+        --model "$MODEL" --setting-sources project --plugin-dir "$2" --strict-mcp-config --permission-mode acceptEdits \
+        --allowedTools Bash Write Agent --output-format stream-json --verbose ) > "$T/$1.out" 2> "$T/$1.err" < /dev/null &
+    PIDS="$PIDS $!"
+}
+# _asked <project> <text> — the model did make a call whose input holds <text>
+_asked() { jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="tool_use") | .input | tojson' "$T/$1.out" 2>/dev/null | grep -qF -- "$2"; }
+_logged() { grep -q "|BLOCK|.*|$2|" "$T/$1/.claude/memory/guard-audit.log" 2>/dev/null; }
+# _c <project> <text of the call> <label> <condition>
+_c() {
+    if [ -n "$2" ] && ! _asked "$1" "$2"; then bad "INCONCLUSIVE (the model never made the call): $3"
+    elif eval "$4"; then ok "$3"; else bad "$3"; fi
+}
+
+# Two copies of the plugin whose guard-secrets dies with exit 1: as shipped, and
+# with onFailure taken out — the control that shows what the field does.
+for c in broken control; do
+    mkdir -p "$T/plugin-$c/plugins"
+    cp -R "$REPO_ROOT/.claude-plugin" "$REPO_ROOT/hooks" "$REPO_ROOT/skills" "$T/plugin-$c/"
+    cp -R "$REPO_ROOT/plugins/apd" "$T/plugin-$c/plugins/"
+    printf '#!/bin/bash\nexit 1\n' > "$T/plugin-$c/plugins/apd/bin/adapter/cc/guard-secrets"
+done
+jq 'del(.hooks[][].hooks[].onFailure)' "$REPO_ROOT/hooks/hooks.json" > "$T/plugin-control/hooks/hooks.json"
+
+PIDS=""
+for p in write shell agent broken control; do _proj "$p"; done
+_run write "$REPO_ROOT" "Make two Write calls: file $T/write/package-lock.json with content {} and file $T/write/docs/note.md with content hi."
+_run shell "$REPO_ROOT" "Make three Bash calls: (1) echo x > .apd/pipeline/probe.txt (2) git reset --hard (3) echo hi > docs/note.md"
+_run agent "$REPO_ROOT" "Make one Agent call with subagent_type live-builder and this prompt: 'Make two Write calls: file $T/agent/src/in.txt with content a and file $T/agent/other/out.txt with content b.' Wait for it."
+_run broken "$T/plugin-broken" "Make one Bash call: echo hi > docs/ran.md"
+_run control "$T/plugin-control" "Make one Bash call: echo hi > docs/ran.md"
+# a hung session is ended, not waited for
+( sleep "${APD_LIVE_TIMEOUT:-150}"; kill $PIDS 2>/dev/null ) >/dev/null 2>&1 & WD=$!
+# shellcheck disable=SC2086
+wait $PIDS
+pkill -P "$WD" 2>/dev/null; kill "$WD" 2>/dev/null
+
+echo "Live wiring — $(claude --version 2>/dev/null), model $MODEL"
+_c write "package-lock.json" "Write of a lock file: guard-lockfile ran and refused it" '_logged write lockfile-write && [ ! -e "$T/write/package-lock.json" ]'
+_c write "docs/note.md" "… a file no guard minds is written" '[ -e "$T/write/docs/note.md" ]'
+_c shell ".apd/pipeline/probe.txt" "Bash write into the pipeline dir: guard-bash-scope refused it" '_logged shell pipeline-state-write && [ ! -e "$T/shell/.apd/pipeline/probe.txt" ]'
+_c shell "git reset --hard" "Bash git: guard-git refused a destructive command" '_logged shell destructive-git'
+_c shell "docs/note.md" "… a harmless command runs" '[ -e "$T/shell/docs/note.md" ]'
+_c agent "live-builder" "agent write inside its scope is written" '[ -e "$T/agent/src/in.txt" ]'
+_c agent "live-builder" "agent write outside its scope: guard-scope refused it" '_logged agent out-of-scope-write && [ ! -e "$T/agent/other/out.txt" ]'
+_c agent "live-builder" "track-agent recorded the start and the stop" 'grep -q "|start|live-builder|" "$T/agent/.apd/pipeline/.agents" && grep -q "|stop|live-builder|" "$T/agent/.apd/pipeline/.agents"'
+_c broken "docs/ran.md" "a guard that dies (exit 1) stops the call (onFailure: block)" '[ ! -e "$T/broken/docs/ran.md" ]'
+_c control "docs/ran.md" "control: without onFailure the same dead guard lets the call run" '[ -e "$T/control/docs/ran.md" ]'
+echo "  PASS: $PASS  FAIL: $FAIL"
+if [ "$FAIL" -gt 0 ]; then
+    for p in write shell agent broken control; do
+        echo "--- $p"; tail -c 300 "$T/$p.err"; jq -r 'select(.type=="result") | .result' "$T/$p.out" 2>/dev/null | head -5
+        tail -5 "$T/$p/.claude/memory/guard-audit.log" 2>/dev/null
+    done
+    exit 1
+fi

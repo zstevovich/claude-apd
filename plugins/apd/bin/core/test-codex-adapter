@@ -22700,6 +22700,34 @@ _c166 "the changed scripts parse under bash and /bin/bash" \
     'G166_R0=0; for G166_SH in bash /bin/bash; do for G166_FN in adapter/cc/track-agent core/track-agent adapter/cc/guard-agent-reload core/guard-agent-reload core/pipeline-report core/pipeline-report-models core/pipeline-doctor lib/telemetry.sh lib/shipped-sync.sh; do "$G166_SH" -n "$APD_PLUGIN_ROOT/bin/$G166_FN" 2>/dev/null || G166_R0=1; done; done; [ "$G166_R0" = 0 ]'
 rm -rf "$G166_T"
 
+# ============================================================================
+# §167 — The CC hook wiring says what Claude Code can act on. An `if` holds ONE
+# permission rule (a list of them matches nothing: guard-lockfile never ran), a
+# guard that enforces blocks when it fails (onFailure, CC >= 2.1.295) and one
+# that is advisory does not. The live half is bin/core/test-cc-live (not in CI).
+# ============================================================================
+section "§167 CC hook wiring: one rule per if, onFailure, the tracker timeout"
+G167_HJ="$REPO_ROOT/hooks/hooks.json"
+_c167() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+# _g167 <jq filter> — over every hook as {ev, g (script name), h (the hook)}
+_g167() { jq -r "[.hooks | to_entries[] | .key as \$ev | .value[].hooks[] | {ev: \$ev, g: (.args[0] | split(\"/\") | last), h: .}] | $1" "$G167_HJ"; }
+_c167 "every if in hooks.json is exactly one rule: Tool or Tool(pattern), nothing after it" \
+    '[ "$(_g167 "[.[] | select(.h.if != null)] | length")" -ge 2 ] && [ "$(_g167 "[.[] | select(.h.if != null) | select(.h.if | test(\"^[A-Za-z_]+(\\\\([^()|]*\\\\))?\$\") | not)] | length")" = 0 ]'
+_c167 "guard-lockfile is wired on Write|Edit with no if (the script picks the lock files itself)" \
+    '[ "$(jq -r "[.hooks.PreToolUse[] | select(.matcher == \"Write|Edit\") | .hooks[] | select(.args[0] | endswith(\"/adapter/cc/guard-lockfile\")) | has(\"if\")] | map(tostring) | join(\",\")" "$G167_HJ")" = false ]'
+_c167 "every enforcing PreToolUse guard has onFailure: block; the two advisory ones (portability, lockfile) have none" \
+    '[ "$(_g167 "[.[] | select(.ev == \"PreToolUse\" and .h.onFailure == \"block\") | .g] | unique | join(\" \")")" = "guard-agent-reload guard-bash-scope guard-git guard-orchestrator guard-pipeline-state guard-scope guard-secrets guard-send-message guard-spec-blind" ] && [ "$(_g167 "[.[] | select(.ev == \"PreToolUse\" and .h.onFailure != \"block\") | .g] | unique | join(\" \")")" = "guard-bash-portability guard-lockfile" ]'
+_c167 "no other event carries onFailure (a telemetry hook must not stop anything)" \
+    '[ "$(_g167 "[.[] | select(.ev != \"PreToolUse\" and .h.onFailure != null)] | length")" = 0 ]'
+_c167 "SubagentStart and SubagentStop have timeout >= 15 (a cancelled tracker loses ledger work)" \
+    '[ "$(_g167 "[.[] | select(.g == \"track-agent\") | .h.timeout | select(. >= 15)] | length")" = 2 ]'
+_c167 ".apd-version recommends the CC that knows onFailure; the hard floor stays at the exec form" \
+    'grep -qx "MIN_CC_VERSION=2.1.295" "$APD_PLUGIN_ROOT/.apd-version" && grep -qx "FUNC_CC_VERSION=2.1.139" "$APD_PLUGIN_ROOT/.apd-version"'
+_c167 "the built-in fallbacks of session-start and verify-apd agree with .apd-version" \
+    '[ "$(cat "$APD_PLUGIN_ROOT/bin/core/session-start" "$APD_PLUGIN_ROOT/bin/core/verify-apd" | grep -cx "APD_MIN_VERSION=\"2.1.295\"")" = 2 ]'
+_c167 "SPEC names test-cc-live, onFailure and §167; test-cc-live parses under bash and /bin/bash" \
+    'grep -q "Locked by §167" "$REPO_ROOT/docs/SPEC.md" && grep -q "test-cc-live" "$REPO_ROOT/docs/SPEC.md" && grep -q "onFailure" "$REPO_ROOT/docs/SPEC.md" && bash -n "$APD_PLUGIN_ROOT/bin/core/test-cc-live" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/test-cc-live"'
+
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"
 echo "  ${R}FAIL:${R} $FAILS"

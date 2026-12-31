@@ -131,7 +131,9 @@ fi
 # hooks/hooks.json now uses this form ("command": "bash", "args": [...]).
 # On older CC, `args` is ignored and `bash` runs with no script path,
 # silently no-op'ing every APD guard. Hard-block below this baseline.
-APD_MIN_VERSION="2.1.139"
+# 2.1.295 (recommended) = first release with hook `onFailure: "block"`; below it
+# a guard that times out or dies lets the call run.
+APD_MIN_VERSION="2.1.295"
 APD_FUNCTIONAL_VERSION="2.1.139"
 
 # Read min version from plugin if available
@@ -161,7 +163,7 @@ if command -v claude &>/dev/null; then
         elif [ "$CC_NUM" -lt "$MIN_NUM" ] 2>/dev/null; then
             apd_header "Claude Code $CC_VERSION — missing features"
             echo "    Recommended: v$APD_MIN_VERSION+ for full APD feature set"
-            echo "    Missing: reliable SessionStart hook, plus PostCompact / PermissionDenied / effort frontmatter on older builds"
+            echo "    Missing: onFailure — a guard that times out or fails lets the call run instead of blocking it"
             echo "    Update: npm install -g @anthropic-ai/claude-code"
             echo ""
         fi
