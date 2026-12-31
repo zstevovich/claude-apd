@@ -129,7 +129,7 @@ END {
         printf "  Adversarial passes measured for blindness: %d, not blind: %d\n", nseen, nopen
         from = (nopen > 10 ? nopen - 9 : 1)
         for (i = from; i <= nopen; i++) print "    " opn[i]
-        if (nopen > 0) print "  Claude Code copied messages of your session into them. CLAUDE_CODE_FORWARD_USER_INTENT=0 in a settings env turns that off for every agent of the session."
+        if (nopen > 0) print "  Claude Code copied messages of your session into them. CLAUDE_CODE_FORWARD_USER_INTENT=0 in the env block of ~/.claude/settings.json turns that off for every agent (Claude Code ignores it in a project\047s settings)."
     }
     if (nb > 0) {
         print ""
