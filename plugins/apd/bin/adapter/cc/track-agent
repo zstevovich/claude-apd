@@ -32,4 +32,8 @@ AGENT_ID=$(echo "$INPUT" | jq -r '.agent_id // empty' 2>/dev/null)
 MODEL=$(echo "$INPUT" | jq -r 'try (.model | strings | .[0:161]) catch empty' 2>/dev/null || true)
 EFFORT=$(echo "$INPUT" | jq -r 'try (.effort.level | strings | .[0:17]) catch empty' 2>/dev/null || true)
 
-exec "$CORE_DIR/track-agent" --event "$EVENT" --agent-type "$AGENT_TYPE" --agent-id "$AGENT_ID" --served-model "$MODEL" --served-effort "$EFFORT" --raw-payload "$INPUT" "$@"
+# The agent's own transcript: the core counts what Claude Code copied into it
+# from the orchestrator's session (user_msgs=). A path that long is no path.
+TRANSCRIPT=$(echo "$INPUT" | jq -r 'try (.agent_transcript_path | strings | select(length < 4096)) catch empty' 2>/dev/null || true)
+
+exec "$CORE_DIR/track-agent" --event "$EVENT" --agent-type "$AGENT_TYPE" --agent-id "$AGENT_ID" --served-model "$MODEL" --served-effort "$EFFORT" --agent-transcript "$TRANSCRIPT" --raw-payload "$INPUT" "$@"

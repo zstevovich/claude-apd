@@ -18,6 +18,7 @@ AGENT_ID=""
 RAW_PAYLOAD=""
 SERVED_MODEL=""
 SERVED_EFFORT=""
+AGENT_TRANSCRIPT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --event)       EVENT="$2"; shift 2 ;;
@@ -26,6 +27,7 @@ while [[ $# -gt 0 ]]; do
     --raw-payload) RAW_PAYLOAD="$2"; shift 2 ;;
     --served-model)  SERVED_MODEL="${2:-}"; shift 2 2>/dev/null || shift ;;
     --served-effort) SERVED_EFFORT="${2:-}"; shift 2 2>/dev/null || shift ;;
+    --agent-transcript) AGENT_TRANSCRIPT="${2:-}"; shift 2 2>/dev/null || shift ;;
     *) shift ;;
   esac
 done
@@ -54,11 +56,31 @@ _ta_fm() {
     fm == 1 && index($0, f ":") == 1 { v = substr($0, length(f) + 2); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit }
   ' "$1" 2>/dev/null
 }
+# _ta_forwarded <transcript> → `user_msgs=N user_chars=M`: messages of the
+# orchestrator's session Claude Code copied into this agent. CC (seen from
+# 2.1.351) does that on its own when "forward user intent" is on for the session;
+# for the adversarial reviewer it is intent the prompt was written to withhold,
+# and no guard sees it — it arrives in the context, not through a tool. Each copy
+# is one attachment record with a `forwardedIntent` object; the same words inside
+# a tool result are escaped JSON and do not match. Not measured → prints nothing.
+_ta_forwarded() {
+  local n c sz
+  case "$1" in *.jsonl) ;; *) return 0 ;; esac
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  sz=$(wc -c < "$1" 2>/dev/null | tr -d ' ')
+  [ "${sz:-0}" -gt 0 ] && [ "$sz" -le 20971520 ] || return 0
+  n=$(LC_ALL=C grep -cF '"forwardedIntent":{' "$1" 2>/dev/null)
+  case "$n" in ''|*[!0-9]*) return 0 ;; esac
+  printf 'user_msgs=%s' "$n"
+  [ "$n" -gt 0 ] || return 0
+  c=$(LC_ALL=C grep -F '"forwardedIntent":{' "$1" 2>/dev/null | jq -r 'try (.attachment.prompt | strings | length) catch empty' 2>/dev/null | awk '{ s += $1 } END { printf "%d", s }')
+  case "$c" in ''|0|*[!0-9]*) ;; *) printf ' user_chars=%s' "$c" ;; esac
+}
 _ta_dispatch_event() {
   [ -f "$PIPELINE_DIR/spec.done" ] || return 0      # no run on record, nothing to attribute it to
   source "$(dirname "$0")/../lib/telemetry.sh" || return 0
   source "$(dirname "$0")/../lib/agent-scope.sh" || return 0
-  local run task f def pm pe
+  local run task f def pm pe fw
   run=$(_ev_run); task=$(_ev_task)
   _ta_id_ok "$AGENT_TYPE" || return 0
   f="agent=$AGENT_TYPE"
@@ -72,6 +94,16 @@ _ta_dispatch_event() {
     _ta_effort_ok "$pe" && f="$f pin_effort=$pe"
   fi
   _ev_write_hook "$run" "$task" served "$f"
+  # an event of its own, after the served one: a slow read that _ta_wait ends
+  # costs this measurement and nothing else
+  case "$AGENT_TYPE" in *adversarial*)
+    fw=$(_ta_forwarded "$AGENT_TRANSCRIPT"); [ -n "$fw" ] || return 0
+    f="agent=$AGENT_TYPE"; _ta_id_ok "$AGENT_ID" && f="$f id=$AGENT_ID"
+    _ev_write_hook "$run" "$task" blind "$f $fw"
+    case "$fw" in user_msgs=0) ;; *)
+      echo "  ${Y}WARN: this adversarial pass was not blind — Claude Code copied ${fw%% *} from your session into it (apd report models).${R}" >&2 ;;
+    esac ;;
+  esac
   return 0
 }
 

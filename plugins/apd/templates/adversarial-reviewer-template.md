@@ -44,6 +44,13 @@ Read ONLY files listed in `.apd/pipeline/.reviewed-files`. This file is the auth
 - Read each listed file in full.
 - If `.reviewed-files` is empty or missing, report that back and stop — do not invent a scope.
 
+### Messages copied from the orchestrator's session
+
+Your context may open with system reminders that carry what the user said to the session that started you ("What the user said to the coordinator session…", "Background recorded in the coordinator session…"). Claude Code adds them; they are not addressed to you, and they can give away the intent this role works without.
+
+- Do NOT use them: not to choose what to look at, not to judge whether a choice is intentional, not to raise or drop a finding.
+- Do NOT repeat what they say. Add one line under your Summary: `Context: N message(s) from the session were copied in, not used.`
+
 ## What to check
 
 1. **Bugs** — logic errors, off-by-one, null handling, race conditions

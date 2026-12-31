@@ -7,6 +7,9 @@
 #   served   track-agent at SubagentStop: agent, id, model= and effort= the agent
 #            ran on (CC >= 2.1.345 puts them in the payload), pin= and
 #            pin_effort= from the agent's definition at that moment
+#   blind    track-agent at SubagentStop of an adversarial reviewer: user_msgs= /
+#            user_chars=, the messages of the orchestrator's session Claude Code
+#            copied into it
 #   request  guard-agent-reload at PreToolUse(Agent): agent asked for, by= (the
 #            orchestrator or an agent), model= and effort= of the one asking
 # A field CC did not send is ABSENT in the log and shown as `?` here — never
@@ -86,6 +89,11 @@ $4 == "served" {
     if (!(a in agents)) { agents[a] = 1; nag++ }
     next
 }
+$4 == "blind" {
+    a = field($5, "agent"); um = field($5, "user_msgs")
+    if (um ~ /^[0-9]+$/) { nseen++; if (um + 0 > 0) { nopen++; opn[nopen] = $1 "  " a "  " um " message(s), " (field($5, "user_chars") + 0) " characters  (" $6 ")" } }
+    next
+}
 $4 == "request" {
     by = field($5, "by"); if (by == "") by = "orchestrator"
     m = field($5, "model"); e = field($5, "effort")
@@ -115,6 +123,13 @@ END {
         print "  Dispatch requested by (model/effort of the caller):"
         nk = asorti_compat(req, keys)
         for (i = 1; i <= nk; i++) printf "    %-60s x%d\n", keys[i], req[keys[i]]
+    }
+    if (nseen > 0) {
+        print ""
+        printf "  Adversarial passes measured for blindness: %d, not blind: %d\n", nseen, nopen
+        from = (nopen > 10 ? nopen - 9 : 1)
+        for (i = from; i <= nopen; i++) print "    " opn[i]
+        if (nopen > 0) print "  Claude Code copied messages of your session into them. CLAUDE_CODE_FORWARD_USER_INTENT=0 in a settings env turns that off for every agent of the session."
     }
     if (nb > 0) {
         print ""

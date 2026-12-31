@@ -22728,6 +22728,57 @@ _c167 "the built-in fallbacks of session-start and verify-apd agree with .apd-ve
 _c167 "SPEC names test-cc-live, onFailure and §167; test-cc-live parses under bash and /bin/bash" \
     'grep -q "Locked by §167" "$REPO_ROOT/docs/SPEC.md" && grep -q "test-cc-live" "$REPO_ROOT/docs/SPEC.md" && grep -q "onFailure" "$REPO_ROOT/docs/SPEC.md" && bash -n "$APD_PLUGIN_ROOT/bin/core/test-cc-live" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/test-cc-live"'
 
+# ============================================================================
+# §168 — Was the adversarial pass blind? Claude Code (seen from 2.1.351) can copy
+# messages of the orchestrator's session into an agent it starts. No tool call
+# carries them, so guard-spec-blind cannot see them: the tracker counts them in
+# the agent's transcript, the report lists them, the reviewer is told not to use
+# them.
+# ============================================================================
+section "§168 Blindness of the adversarial pass: copied messages"
+G168_T="$(mktemp -d -t apd-g168.XXXXXX)"; G168_T=$(cd "$G168_T" && pwd -P)
+_c168() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+_mk168() {
+    local d="$G168_T/$1"; mkdir -p "$d/.apd/pipeline" "$d/.claude/memory"
+    printf 'PROJECT_NAME=g168\n' > "$d/.apd/config"; printf '1796200000|2026-12-22 10:00:00|Task 168\n' > "$d/.apd/pipeline/spec.done"
+    printf '%s' "$d"
+}
+# two copies (5 + 7 characters), then the same words as DATA inside a tool result
+jq -cn '{type:"attachment",attachment:{type:"queued_command",prompt:"dajem",forwardedIntent:{source:"human"}}}' > "$G168_T/two.jsonl"
+jq -cn '{type:"attachment",attachment:{type:"queued_command",prompt:"KIVI77x",forwardedIntent:{source:"unattributed"}}}' >> "$G168_T/two.jsonl"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",content:"{\"attachment\":{\"prompt\":\"zzz\",\"forwardedIntent\":{\"a\":1}}}"}]}}' >> "$G168_T/two.jsonl"
+tail -1 "$G168_T/two.jsonl" > "$G168_T/none.jsonl"
+# _stop168 <project> <agent type> <transcript> — SubagentStop through the CC adapter
+_stop168() { jq -cn --arg a "$2" --arg t "$3" '{hook_event_name:"SubagentStop",agent_type:$a,agent_id:"a168"} + (if $t == "" then {} else {agent_transcript_path:$t} end)' | ( cd "$1" && env -u APD_RUNTIME -u APD_AUDIT_SYNTHETIC APD_PROJECT_DIR="$1" APD_ZOMBIE_SWEEP=0 APD_AGENT_LONG_RUN_THRESHOLD_SEC=0 bash "$APD_PLUGIN_ROOT/bin/adapter/cc/track-agent" > "$1.out" 2>&1 ); echo $? > "$1.rc"; }
+_ml168() { cat "$1/.claude/memory/pipeline-models.log" 2>/dev/null; }
+G168_A=$(_mk168 a); _stop168 "$G168_A" adversarial-reviewer "$G168_T/two.jsonl"
+_c168 "two copied messages: user_msgs=2 user_chars=12 in a blind event beside the served one, a WARN, the stop on record, exit 0 — the same words inside a tool result are not counted, and the words themselves are written nowhere" \
+    '_ml168 "$G168_A" | grep -q "|blind|rt=cc agent=adversarial-reviewer id=a168 user_msgs=2 user_chars=12|Task 168$" && _ml168 "$G168_A" | grep -q "|served|" && grep -q "WARN: this adversarial pass was not blind" "$G168_A.out" && grep -q "|stop|adversarial-reviewer|a168" "$G168_A/.apd/pipeline/.agents" && [ "$(cat "$G168_A.rc")" = 0 ] && ! grep -rq KIVI77 "$G168_A"'
+G168_B=$(_mk168 b); _stop168 "$G168_B" adversarial-reviewer "$G168_T/none.jsonl"
+_c168 "no copied message: user_msgs=0 (measured), no WARN" \
+    '_ml168 "$G168_B" | grep -q " user_msgs=0|" && ! grep -q "not blind" "$G168_B.out"'
+G168_C=$(_mk168 c); _stop168 "$G168_C" adversarial-reviewer ""; _stop168 "$G168_C" adversarial-reviewer "$G168_T/gone.jsonl"; _stop168 "$G168_C" adversarial-reviewer "$G168_T"
+_c168 "no transcript in the payload, one that does not exist, a directory: not measured, so there is no blind event — three served events all the same" \
+    '[ "$(_ml168 "$G168_C" | grep -c "|served|")" = 3 ] && ! _ml168 "$G168_C" | grep -q user_msgs'
+G168_D=$(_mk168 d); _stop168 "$G168_D" code-reviewer "$G168_T/two.jsonl"
+_c168 "another role is not blind by contract: nothing measured for it" \
+    '_ml168 "$G168_D" | grep -q "agent=code-reviewer" && ! _ml168 "$G168_D" | grep -q user_msgs && ! grep -q "not blind" "$G168_D.out"'
+_ml168 "$G168_B" >> "$G168_A/.claude/memory/pipeline-models.log"
+G168_R=$( cd "$G168_A" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_A" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
+mkdir "$G168_T/slow"; printf '#!/bin/bash\ncase "$*" in *forwardedIntent*) sleep 4 ;; esac\nexec /usr/bin/grep "$@"\n' > "$G168_T/slow/grep"; chmod +x "$G168_T/slow/grep"
+G168_E=$(_mk168 e); ( PATH="$G168_T/slow:$PATH"; _stop168 "$G168_E" adversarial-reviewer "$G168_T/two.jsonl" )
+_c168 "a transcript that is slow to read: ended with the writer — the stop and the served event are on record, only the measurement is missing" \
+    'grep -q "|stop|adversarial-reviewer|a168" "$G168_E/.apd/pipeline/.agents" && [ "$(cat "$G168_E.rc")" = 0 ] && _ml168 "$G168_E" | grep -q "|served|" && ! _ml168 "$G168_E" | grep -q user_msgs'
+_c168 "apd report models: two passes measured, one not blind, its counts, and the switch that turns the copying off" \
+    'printf "%s" "$G168_R" | grep -q "measured for blindness: 2, not blind: 1" && printf "%s" "$G168_R" | grep -q "2 message(s), 12 characters" && printf "%s" "$G168_R" | grep -q "CLAUDE_CODE_FORWARD_USER_INTENT=0"'
+G168_R=$( cd "$G168_D" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_D" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
+_c168 "… and says nothing of blindness when no pass was measured" '! printf "%s" "$G168_R" | grep -q blindness'
+_c168 "the reviewer template says the copied messages are not to be used, and how to report them" \
+    'grep -q "What the user said to the coordinator session" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md" && grep -q "Do NOT use them" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md"'
+_c168 "SPEC records §168; both scripts parse under /bin/bash" \
+    'grep -q "Locked by §168" "$REPO_ROOT/docs/SPEC.md" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/track-agent" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models"'
+rm -rf "$G168_T"
+
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"
 echo "  ${R}FAIL:${R} $FAILS"
