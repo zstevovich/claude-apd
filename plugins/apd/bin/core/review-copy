@@ -50,6 +50,13 @@ _is_session_scratchpad "$DEST" || _die "the target must be inside the session sc
 { [ -e "$TARGET" ] || [ -L "$TARGET" ]; } && _die "the target already exists — use a new name, nothing is overwritten: $TARGET" 2
 
 command -v python3 >/dev/null 2>&1 || _die "python3 is needed and was not found"
+# The caller names the project (APD_PROJECT_DIR), and the exclusions below are
+# relative to it: `<project>/.claude` as the root would make `memory/` ordinary.
+[ "$APD_ACTIVE" = true ] || _die "not an APD project: $PROJECT_DIR"
+case "$(_proj_canon | LC_ALL=C tr 'A-Z' 'a-z' | sed 's#/\.claude/worktrees/#/#g')/" in
+  */.apd/*|*/.claude/*|*/.codex/*|*/.agents/*|*/.git/*) _die "the project root is inside an APD, agent or git directory: $PROJECT_DIR" ;;
+esac
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || _die "not a git checkout: $PROJECT_DIR"
 
 # One list of secrets: the guard's own, read from its source. An array ends at a
@@ -65,30 +72,31 @@ PART=$(mktemp -d "$(dirname "$DEST")/.review-copy.XXXXXX") || _die "cannot creat
 trap 'rm -rf "$PART"' EXIT
 trap 'exit 130' INT TERM HUP
 
-RC_PATTERNS=$(printf '%s\n' "${BLOCKED_PATTERNS[@]}") RC_EXTS=$(printf '%s\n' "${SECRET_EXTENSIONS[@]}") \
+RC_PATTERNS=$(printf '%s\n' ${BLOCKED_PATTERNS[@]+"${BLOCKED_PATTERNS[@]}"}) RC_EXTS=$(printf '%s\n' ${SECRET_EXTENSIONS[@]+"${SECRET_EXTENSIONS[@]}"}) \
 python3 -I - "$PROJECT_DIR" "$PIPELINE_DIR" "$APD_MEMORY_DIR" "$PART" "$DEST" "$HEAD_MODE" ${WITH[@]+"${WITH[@]}"} <<'PY'
 import os, re, stat, subprocess, sys
 fs = os.fsencode
 proj, pipe, mem, part, dest = [fs(a) for a in sys.argv[1:6]]
 head, withs = sys.argv[6] == "1", [fs(a) for a in sys.argv[7:]]
 proj = os.path.realpath(proj)
-closed = [os.path.realpath(pipe), os.path.realpath(mem)]
-pats = [fs(x) for x in os.environ["RC_PATTERNS"].split("\n") if x]
-exts = {fs(x) for x in os.environ["RC_EXTS"].split("\n") if x}
+closed = [os.path.realpath(pipe).lower(), os.path.realpath(mem).lower()]
+pats = [fs(x).lower() for x in os.environ["RC_PATTERNS"].split("\n") if x]
+exts = {fs(x).lower() for x in os.environ["RC_EXTS"].split("\n") if x}
 TOOL = {b".apd", b".claude", b".codex", b".agents"}
-tree = os.path.join(part, b"tree")
+tree = os.path.join(part, os.urandom(8).hex().encode())   # no link can name it: `../tree/x` would outlive the rename
 os.mkdir(tree)
 
 def die(m):
     sys.stderr.write("review-copy: " + m + "\n"); sys.exit(1)
 def show(p): return p.decode("utf-8", "backslashreplace")
 def git(*a, **k):
-    r = subprocess.run([b"git", b"-C", proj] + [fs(x) for x in a], stdout=subprocess.PIPE, **k)
+    r = subprocess.run([b"git", b"-c", b"core.hooksPath=/dev/null", b"-c", b"core.fsmonitor=false", b"-C", proj] + [fs(x) for x in a], stdout=subprocess.PIPE, **k)
     if r.returncode: die("git %s failed" % show(fs(a[0])))
     return r.stdout
+def unread(e): die("cannot read %s: %s" % (show(fs(e.filename or b"?")), e.strerror))
 def under(p, d): return p == d or p.startswith(d.rstrip(b"/") + b"/")
 
-def secret(rel):
+def secret(rel):   # rel in lower case
     base = rel.rsplit(b"/", 1)[-1]
     if base == b".env" or (base.startswith(b".env.") and base.rsplit(b".", 1)[-1] not in (b"example", b"sample", b"dist", b"template")):
         return True
@@ -113,14 +121,19 @@ def physdir(d):
     if d not in real: real[d] = os.path.realpath(os.path.join(proj, d))
     return real[d]
 
-def wanted(rel):
-    parts = rel.split(b"/")
-    if b".git" in parts: return False
-    here = os.path.join(physdir(os.path.dirname(rel)), parts[-1])
-    if any(under(here, c) for c in closed) or b".apd/pipeline/" in b"/" + rel:
+# Judged by the name given AND by where the file physically is, without regard
+# to case: on macOS `.CLAUDE/memory` is `.claude/memory`.
+def wanted(rel, in_git=False):
+    # a file taken from HEAD is where its name says, whatever the disk holds there now
+    here = os.path.join(proj, rel) if in_git else os.path.join(physdir(os.path.dirname(rel)), os.path.basename(rel))
+    if not under(here, proj): leave("files behind a link out of the project", rel); return False
+    names = [rel.lower(), os.path.relpath(here, proj).lower()]
+    dirs = {c for n in names for c in n.split(b"/")[:-1]}
+    if b".git" in dirs or os.path.basename(names[0]) == b".git": return False
+    if any(under(here.lower(), c) for c in closed) or any(b"/.apd/pipeline/" in b"/" + n for n in names):
         leave("pipeline state and APD memory", rel); return False
-    if secret(rel): leave("secrets", rel); return False
-    if TOOL & set(parts[:-1]) and rel not in inscope:
+    if any(secret(n) for n in names): leave("secrets", rel); return False
+    if TOOL & dirs and rel not in inscope:
         leave("agent and APD configuration", rel); return False
     return True
 
@@ -130,7 +143,8 @@ def add(rel):
     if rel in seen or not wanted(rel): return
     seen.add(rel)
     try: m = os.lstat(os.path.join(proj, rel)).st_mode
-    except OSError: return                       # deleted in the working tree
+    except (FileNotFoundError, NotADirectoryError): return   # deleted in the working tree
+    except OSError as e: unread(e)
     if stat.S_ISREG(m) or stat.S_ISLNK(m): pick.append(rel)
     elif stat.S_ISDIR(m): leave("submodules", rel)
     else: leave("special files", rel)
@@ -146,7 +160,7 @@ if head:
         if not e: continue
         meta, rel = e.split(b"\t", 1)
         if meta.startswith(b"160000"): leave("submodules", rel)
-        elif wanted(rel): names.append(rel)
+        elif wanted(rel, True): names.append(rel)
     if names:
         env = dict(os.environ, GIT_INDEX_FILE=os.fsdecode(os.path.join(part, b"index")))
         pre = git("rev-parse", "--show-prefix").rstrip(b"\n")
@@ -154,12 +168,26 @@ if head:
         git("checkout-index", "-z", "--stdin", b"--prefix=" + os.path.join(part, b"raw") + b"/", input=b"\0".join(names) + b"\0", env=env)
         os.rmdir(tree)
         os.rename(os.path.join(part, b"raw", pre.rstrip(b"/")) if pre else os.path.join(part, b"raw"), tree)
-    count = len(names)
 else:
     for rel in top("--cached"): add(rel)
     for rel in top("--others", "--exclude-standard"):
         if rel in inscope: add(rel)
-        elif b"/" not in rel or not TOOL & set(rel.split(b"/")[:-1]): leave("untracked files outside the review scope", rel)
+        elif b"/" not in rel or not TOOL & set(rel.lower().split(b"/")[:-1]): leave("untracked files outside the review scope", rel)
+
+# A link that leads out of the copy would read, or write, the project itself.
+# Judged on the tree, by the file system; repeated, because a link may go through
+# another one. Once before the --with files are unpacked (a tracked link must not
+# carry them out), once at the end.
+def drop_links():
+    rt, n = os.path.realpath(tree), 0
+    while True:
+        bad = [p for d, ds, fl in os.walk(tree, onerror=unread) for p in (os.path.join(d, x) for x in ds + fl)
+               if os.path.islink(p) and (os.readlink(p).startswith(b"/") or not under(os.path.realpath(p), rt))]
+        if not bad: return n
+        for p in bad:
+            os.unlink(p); n += 1
+            leave("links that lead out of the copy", os.path.relpath(p, tree))
+if head: drop_links()
 
 extra = []
 for w in withs:
@@ -169,14 +197,12 @@ for w in withs:
     if not w or w.startswith(b"/") or b".." in w.split(b"/") or w == b".": die("--with takes a directory inside the project, relative to its root: " + show(w))
     if os.path.islink(full) or not os.path.isdir(full): die("--with is not a directory (a link is not followed): " + show(w))
     if not under(os.path.realpath(full), proj): die("--with leads out of the project: " + show(w))
-    if (TOOL | {b".git"}) & set(w.split(b"/")): die("--with does not take APD, agent or git directories: " + show(w))
-    for d, ds, fl in os.walk(full):
+    if (TOOL | {b".git"}) & set((w + b"/" + os.path.relpath(os.path.realpath(full), proj)).lower().split(b"/")): die("--with does not take APD, agent or git directories: " + show(w))
+    for d, ds, fl in os.walk(full, onerror=unread):
         ds[:] = [x for x in ds if x != b".git" or os.path.islink(os.path.join(d, x))]
         for n in fl + [x for x in ds if os.path.islink(os.path.join(d, x))]:
             extra.append(os.path.relpath(os.path.join(d, n), proj))
-before = len(pick)
 for rel in extra: add(rel)
-pick_n = len(pick)
 if pick:
     lst = os.path.join(part, b"list")
     with open(lst, "wb") as f: f.write(b"".join(b"./" + p + b"\0" for p in pick))
@@ -186,23 +212,10 @@ if pick:
     a.stdout.close()
     rb = b.wait(); ra = a.wait()
     if ra or rb: die("the copy failed (tar %d/%d)" % (ra, rb))
-total = pick_n + (count if head else 0)
+total = sum(len(fl) + sum(os.path.islink(os.path.join(d, x)) for x in ds) for d, ds, fl in os.walk(tree, onerror=unread))
 if not total: die("nothing to copy")
 
-# A link that leads out of the copy would read, or write, the project itself.
-# Judged on the finished tree, by the file system; repeated, because a link may
-# go through another one.
-rt = os.path.realpath(tree)
-while True:
-    bad = []
-    for d, ds, fl in os.walk(tree):
-        for n in ds + fl:
-            p = os.path.join(d, n)
-            if os.path.islink(p) and (os.readlink(p).startswith(b"/") or not under(os.path.realpath(p), rt)): bad.append(p)
-    if not bad: break
-    for p in bad:
-        os.unlink(p); total -= 1
-        leave("links that lead out of the copy", os.path.relpath(p, tree))
+total -= drop_links()
 if os.path.lexists(dest): die("the target appeared while copying: " + show(dest))
 os.rename(tree, dest)
 

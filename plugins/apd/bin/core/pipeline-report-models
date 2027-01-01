@@ -92,9 +92,10 @@ $4 == "served" {
 $4 == "blind" {
     a = field($5, "agent"); um = field($5, "user_msgs")
     if (um !~ /^[0-9]+$/) next
-    # a resumed reviewer stops again under the same id: one pass, its last count
+    # a resumed reviewer stops again under the same id: one pass, its highest count
     id = field($5, "id"); k = (id == "" ? "line" NR : $3 " " id)
     if (!(k in bi)) bi[k] = ++nseen
+    if (um + 0 < bm[bi[k]] + 0) next
     bm[bi[k]] = um + 0
     bl[bi[k]] = $1 "  " a "  " um " message(s), " (field($5, "user_chars") + 0) " characters  (" $6 ")"
     next

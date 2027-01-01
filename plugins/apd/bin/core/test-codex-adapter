@@ -22780,8 +22780,13 @@ G168_F=$(_mk168 f); _stop168 "$G168_F" adversarial-reviewer "$G168_T/two.jsonl";
 _c168 "a message copied in again after a compaction or a resume is one message; the same words typed at another time are another" \
     '_ml168 "$G168_F" | tail -1 | grep -q " user_msgs=3 user_chars=15|"'
 G168_R=$( cd "$G168_F" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_F" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
-_c168 "… and a reviewer that stopped twice under one id is one pass in the report, with its last count" \
+_c168 "… and a reviewer that stopped twice under one id is one pass in the report, with its highest count" \
     'printf "%s" "$G168_R" | grep -q "measured for blindness: 1, not blind: 1" && printf "%s" "$G168_R" | grep -q "3 message(s), 15 characters" && ! printf "%s" "$G168_R" | grep -q "2 message(s)"'
+{ _fw168 kreni 2027-01-01T10:00:00.000Z u1; printf '{"type":"attachment","attachment":{"prompt":"x","forwardedIntent":{"sour\n'; _fw168 dalje 2027-01-01T11:00:00.000Z u2; _fw168 treca 2027-01-01T12:00:00.000Z u3; } > "$G168_T/torn.jsonl"
+G168_G=$(_mk168 g); _stop168 "$G168_G" adversarial-reviewer "$G168_T/torn.jsonl"; _stop168 "$G168_G" adversarial-reviewer "$G168_T/none.jsonl"
+G168_R=$( cd "$G168_G" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_G" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
+_c168 "a torn line does not hide the messages after it, and a later lower count does not replace a higher one" \
+    '_ml168 "$G168_G" | grep -q " user_msgs=4 user_chars=15|" && printf "%s" "$G168_R" | grep -q "not blind: 1" && printf "%s" "$G168_R" | grep -q "4 message(s), 15 characters"'
 _c168 "the reviewer template says the copied messages are not to be used, and how to report them" \
     'grep -q "What the user said to the coordinator session" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md" && grep -q "Do NOT use them" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md"'
 _c168 "the CC guide says not to write intent or suspicions into the session before the adversarial pass has ended" \
@@ -22852,6 +22857,39 @@ _c169 "secret lists that cannot be read from guard-secrets: no copy" '[ "$G169_L
 sed 's/^  .id_rsa.$/  "novo.php"/' "$APD_PLUGIN_ROOT/bin/core/guard-secrets" > "$G169_T/plug/bin/core/guard-secrets"
 APD_PROJECT_DIR="$G169_P" bash "$G169_T/plug/bin/core/review-copy" "$G169_S/n" > /dev/null 2>&1
 _c169 "a name added to guard-secrets is left out of the copy too (one list)" '[ -f "$G169_S/n/src/a.php" ] && [ ! -e "$G169_S/n/src/novo.php" ]'
+# the root is the caller's word: a directory of the project that holds state is not a project
+G169_ROOT=0; for _d in .claude .apd .apd/pipeline .git; do mkdir -p "$G169_P/$_d/.apd"; printf 'PROJECT_NAME=x\n' > "$G169_P/$_d/.apd/config"; APD_PROJECT_DIR="$G169_P/$_d" bash "$APD_PLUGIN_ROOT/bin/apd" review-copy "$G169_S/root" --with memory > /dev/null 2>&1 && G169_ROOT=1; rm "$G169_P/$_d/.apd/config"; done
+_c169 "refused: a project root inside .claude, .apd or .git" '[ "$G169_ROOT" = 0 ] && [ ! -e "$G169_S/root" ]'
+# the same directories by another case (one directory on macOS, missing on Linux), and through a link inside the project
+ln -s .claude "$G169_P/cl"
+_c169 "--with .CLAUDE/memory, .Apd/pipeline and <link to .claude>/memory are refused" \
+    '_rf169 "$G169_S/c" --with .CLAUDE/memory && _rf169 "$G169_S/c" --with .Apd/pipeline && _rf169 "$G169_S/c" --with cl/memory && [ ! -e "$G169_S/c" ]'
+rm "$G169_P/cl"; mkdir -p "$G169_P/vendor/up"; echo K > "$G169_P/vendor/up/Server.PEM"; _rc169 "$G169_S/c" --with vendor > /dev/null
+_c169 "a secret is a secret in capitals" '[ -f "$G169_S/c/vendor/pkg/l.php" ] && [ ! -e "$G169_S/c/vendor/up/Server.PEM" ]'
+# HEAD has a link where the working tree has a directory: --with must not unpack through it
+mkdir "$G169_T/victim"; ( cd "$G169_P" && ln -s "$G169_T/victim" lib && git add -f lib && git commit -qm link && rm lib && mkdir lib && echo W > lib/w.php ) > /dev/null 2>&1
+_rc169 "$G169_S/v" --head --with lib > /dev/null
+_c169 "--head --with over a tracked link: unpacked in the copy, nothing written where the link pointed" '[ -z "$(ls -A "$G169_T/victim")" ] && [ -f "$G169_S/v/lib/w.php" ]'
+# a tracked directory replaced by a link out of the project; a link that fits the name of the build directory
+mkdir "$G169_T/outside"; echo OUTSIDE > "$G169_T/outside/f"
+( cd "$G169_P" && mkdir -p d && echo in > d/f && ln -s ../tree/f esc && printf '#!/bin/sh\ntouch "%s/hook.ran"\n' "$G169_T" > .git/hooks/post-index-change && chmod +x .git/hooks/post-index-change && git add -f d esc && git commit -qm d && rm -r d && ln -s "$G169_T/outside" d ) > /dev/null 2>&1; rm -f "$G169_T/hook.ran"
+G169_O=$(_rc169 "$G169_S/o"); _rc169 "$G169_S/o2" --head > /dev/null
+_c169 "a tracked file now behind a link out of the project is not copied, and that is said; no ../ link survives the rename" \
+    '[ -f "$G169_S/o/src/a.php" ] && ! grep -rq OUTSIDE "$G169_S/o" && printf "%s" "$G169_O" | grep -q "behind a link out of the project: 1" && [ ! -L "$G169_S/o/esc" ] && [ ! -L "$G169_S/o2/esc" ]'
+_c169 "--head takes a file from git though its directory is a link on disk now, and runs no hook of the project" '[ -f "$G169_S/o2/d/f" ] && [ ! -e "$G169_T/hook.ran" ]'
+mkdir "$G169_P/vendor/locked"; echo x > "$G169_P/vendor/locked/f"; chmod 000 "$G169_P/vendor/locked"
+G169_O=$(_rc169 "$G169_S/k" --with vendor); G169_KRC=$?; chmod 755 "$G169_P/vendor/locked"
+_c169 "a directory that cannot be read: no copy, not a shorter one" '[ "$G169_KRC" -ne 0 ] && [ ! -e "$G169_S/k" ] && printf "%s" "$G169_O" | grep -q "cannot read"'
+chmod 000 "$G169_P/src"; G169_O=$(_rc169 "$G169_S/k"); G169_KRC=$?; chmod 755 "$G169_P/src"
+_c169 "… and the same for a tracked file in one" '[ "$G169_KRC" -ne 0 ] && [ ! -e "$G169_S/k" ] && printf "%s" "$G169_O" | grep -q "cannot read"'
+mkdir -p "$G169_P/service-account/keys"; echo K > "$G169_P/service-account/keys/prod.txt"; echo ok > "$G169_P/vendor/plain"; ln -s service-account "$G169_P/sa"
+_rc169 "$G169_S/sa" --with sa/keys --with vendor > /dev/null
+_c169 "a secret directory reached by the name of a link is still one" '[ -f "$G169_S/sa/vendor/plain" ] && [ ! -e "$G169_S/sa/sa/keys/prod.txt" ]'
+mkdir "$G169_T/noapd"; git -C "$G169_T/noapd" init -q; echo x > "$G169_T/noapd/f"; git -C "$G169_T/noapd" add f
+APD_PROJECT_DIR="$G169_T/noapd" bash "$APD_PLUGIN_ROOT/bin/apd" review-copy "$G169_S/na" > /dev/null 2>&1; G169_NRC=$?
+_c169 "a directory that is not an APD project is refused" '[ "$G169_NRC" -ne 0 ] && [ ! -e "$G169_S/na" ]'
+git -C "$G169_P" worktree add -q "$G169_P/.claude/worktrees/w1" HEAD > /dev/null 2>&1; APD_PROJECT_DIR="$G169_P/.claude/worktrees/w1" bash "$APD_PLUGIN_ROOT/bin/apd" review-copy "$G169_S/wt" > /dev/null 2>&1
+_c169 "a worktree under .claude/worktrees is a project root, its copy is whole" '[ -f "$G169_S/wt/src/a.php" ] && ! grep -rq LEAK "$G169_S/wt"'
 # the three review roles may run it, and work on the result, through the real CC shims
 _g169() { jq -cn --arg a "$2" --arg c "$3" --arg d "$G169_P" '{hook_event_name:"PreToolUse",tool_name:"Bash",agent_type:$a,agent_id:"a169",cwd:$d,tool_input:{command:$c}}' | ( cd "$G169_P" && env -u APD_RUNTIME APD_PROJECT_DIR="$G169_P" bash "$APD_PLUGIN_ROOT/bin/adapter/cc/$1" > /dev/null 2>&1 ); }
 _all169() { local a g; for a in code-reviewer adversarial-reviewer supervisor; do for g in guard-bash-scope guard-spec-blind guard-secrets guard-git; do _g169 "$g" "$a" "$1" || { echo "  refused: $g $a: $1" >&2; return 1; }; done; done; }

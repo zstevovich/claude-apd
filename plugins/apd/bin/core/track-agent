@@ -73,10 +73,11 @@ _ta_forwarded() {
   case "$n" in ''|*[!0-9]*) return 0 ;; esac
   # CC copies the same messages in again after a compaction of the agent and on
   # every resume (measured 2.1.358: 3 messages read as 9). A copy keeps the time
-  # of its message, so time + text is one message. No time on it → counted as is.
+  # of its message, so time + text is one message. No time or text on it, or
+  # a torn line → counted as is: in doubt the count is too high, never too low.
   if [ "$n" -gt 0 ]; then
     c=$(LC_ALL=C grep -F '"forwardedIntent":{' "$1" 2>/dev/null \
-      | jq -r '.attachment as $a | "\(($a.prompt | strings | length) // 0)\t\($a.timestamp // .timestamp // "-")\t\($a.prompt | @json)"' 2>/dev/null \
+      | jq -Rr '(fromjson? // {}) as $d | ($d.attachment? // {}) as $a | "\(($a.prompt | strings | length) // 0)\t\(if $a.prompt == null then "-" else ($a.timestamp // $d.timestamp // "-") end)\t\($a.prompt | @json)"' 2>/dev/null \
       | awk -F'\t' '$2 == "-" || !($0 in s) { s[$0] = 1; n++; c += $1 } END { if (n) printf "%d %d", n, c }')
     case "$c" in [1-9]*" "*) n="${c% *}"; c="${c#* }" ;; *) c="" ;; esac
   fi
