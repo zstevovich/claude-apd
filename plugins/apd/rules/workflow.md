@@ -187,10 +187,10 @@
      pass an optional learning string to populate "New rule"
      — defaults to "None"; skipping the reset causes telemetry loss)
    ↓
-9. RELEASE RESOURCES — stop every process, remove every container/database and
+8b. RELEASE RESOURCES — stop every process, remove every container/database and
    delete every temporary file this run created (§4b). Not optional.
    ↓
-10. FINISH — /apd-finish for push/PR/keep decision
+9. FINISH — /apd-finish for push/PR/keep decision
 ```
 
 **Every step is mechanically enforced. You cannot skip ahead.**
