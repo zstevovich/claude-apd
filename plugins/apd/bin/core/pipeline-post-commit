@@ -115,7 +115,10 @@ if [ "$_signed_commit" = true ]; then
     # (stdout) — the reset's own warning goes to /dev/null above, and stderr with
     # exit 0 never reaches the model (measured on CC 2.1.333). Counts only.
     source "$(dirname "$0")/../lib/process-census.sh"
-    _pc_hook_json
+    # … and the cleanup the run owes: at the commit, while the session still knows
+    # what it started.
+    source "$(dirname "$0")/../lib/run-cleanup.sh"
+    _pc_hook_json "$(_rc_cleanup_text)"
   fi
 fi
 

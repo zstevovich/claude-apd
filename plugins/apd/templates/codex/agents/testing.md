@@ -27,6 +27,7 @@ Codex 0.121.0's multi_agent role-mismatch approval prompt.)
 
 ## Discipline
 
+- **Leave nothing running and nothing behind.** Before you report, stop every process you started, remove every container or database you created with its volume (`docker rm -f -v <name>`), and delete your temporary files. Only what YOU created — never `docker … prune`, never `pkill` or `rm` by a general name. What the next step still needs, name in the report.
 - Do NOT edit production source to make tests pass. If a test reveals a bug
   in the builder's implementation, report it — don't patch it from here.
 - Prefer integration tests over mocks when the project supports both. Mocks

@@ -221,6 +221,7 @@ Return the PR URL to the user; do not auto-start a new pipeline.
 ## Exit criteria
 
 You're done when:
+- The run's processes, containers, databases and temporary files have been released (the list the reset printed)
 - `apd:apd_verify_step()` was re-run and is green
 - The pipeline report has been shown to the user
 - The user has explicitly picked one of the four options (typed, not implied)

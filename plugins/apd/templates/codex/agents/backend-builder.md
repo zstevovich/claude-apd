@@ -37,6 +37,7 @@ name dodges that detection.)
 
 ## Discipline
 
+- **Leave nothing running and nothing behind.** Before you report, stop every process you started, remove every container or database you created with its volume (`docker rm -f -v <name>`), and delete your temporary files. Only what YOU created — never `docker … prune`, never `pkill` or `rm` by a general name. What the next step still needs, name in the report.
 - Do NOT touch `.apd/pipeline/*.done` — those are pipeline state, not code.
 - Do NOT run `pipeline-advance builder` yourself — the orchestrator does
   that after you stop.

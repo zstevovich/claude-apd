@@ -324,6 +324,23 @@ These are not phase gates. They stop the individual call and the run continues.
 | `portability-<cmd>` | A GNU-ism on macOS, or a BSD-ism on Linux. `apd env` prints the platform and the portable form of each blocked command |
 | `pipeline-state-write` on a read | You used shell `cat`/`ls` on pipeline state — use `apd pipeline show` |
 
+## After the commit — release what the run used
+
+MANDATORY at the end of every run, also one that was rolled back or abandoned.
+Before you report the task finished or start the next one:
+
+1. Stop every process you or your agents started, by task id or PID.
+2. Remove every container and database they created, with its volumes
+   (`docker rm -f -v <name>`), then their named volumes and networks.
+3. Delete their temporary files: the temporary directories of this session and the directories
+   made elsewhere. Keep only what the user asked to keep.
+4. Check that they are gone and say in one line what was released and what
+   could not be.
+
+Only what THIS run created: never `docker … prune`, never `pkill` or `rm` by a
+general name; what you cannot place, leave and name to the user. `pipeline
+reset` repeats this list when the run ends.
+
 ## Exit — write the marker
 
 The spec gate reads `.apd/pipeline/.guide-marker`. Write it as the LAST step of

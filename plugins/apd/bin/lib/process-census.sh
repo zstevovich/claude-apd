@@ -141,12 +141,13 @@ EOF
     printf '%s' "$txt"
 }
 
-# _pc_hook_json → the warning as PostToolUse additionalContext on stdout (the
+# _pc_hook_json [text] → the text (if given) and the warning as PostToolUse additionalContext on stdout (the
 # form a PostToolUse hook's words reach the model in — measured on CC 2.1.333,
 # 2026-12-03: the same text on stderr with exit 0 never reached the model).
 _pc_hook_json() {
     local t
     t=$(_pc_warn_text)
+    [ -n "${1:-}" ] && t="$1${t:+ $t}"
     [ -n "$t" ] || return 0
     t=$(printf '%s' "$t" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\000-\037')
     printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' "$t"

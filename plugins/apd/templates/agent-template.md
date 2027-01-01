@@ -131,6 +131,7 @@ and the portable form of the commonly-assumed ones. Also: piping a command into
 ## FORBIDDEN
 - **NEVER commit changes** — git add, git commit, git push are FORBIDDEN. The Orchestrator controls commits using the `APD_ORCHESTRATOR_COMMIT=1` prefix.
 - **NEVER create types from the specification** — always read the backend code
+- **Leave nothing running and nothing behind.** Before you report, stop every process you started (servers, watchers, background commands, `tail -f`), remove every container or database you created with its volume (`docker rm -f -v <name>`; start them with `--rm --name <task>-<purpose>`), and delete your temporary files in the scratchpad. Only what YOU created — never `docker … prune`, never `pkill` or `rm` by a general name. What the next step still needs, name in the report (path, name or PID).
 - **NEVER add AI signatures** — style is human
 
 ## Exit criteria

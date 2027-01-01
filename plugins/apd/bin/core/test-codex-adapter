@@ -21053,8 +21053,8 @@ G162_A=$(_mk162 a); G162_PSLOG="$G162_T/a.calls"
 _pa162 "$G162_A" 50 reset > "$G162_T/a.out" 2> "$G162_T/a.err"; G162_ARC=$?
 _c162 "reset: exit 0, the run-end line carries the census" \
     '[ "$G162_ARC" = 0 ] && grep "|run-end|" "$G162_A/.claude/memory/pipeline-events.log" | grep -q " orphans=tail:60,node:55,Google_Chrome_Helper:52"'
-_c162 "… a WARN on stderr naming the leftover processes, stdout unchanged" \
-    'grep -q "^WARN: leftover processes on this machine" "$G162_T/a.err" && grep -q "60 tail processes" "$G162_T/a.err" && [ "$(cat "$G162_T/a.out")" = "Pipeline reset. Ready for new task." ]'
+_c162 "… a WARN on stderr naming the leftover processes, stdout is the reset line and the cleanup, no census" \
+    'grep -q "^WARN: leftover processes on this machine" "$G162_T/a.err" && grep -q "60 tail processes" "$G162_T/a.err" && [ "$(head -1 "$G162_T/a.out")" = "Pipeline reset. Ready for new task." ] && [ "$(wc -l < "$G162_T/a.out" | tr -d " ")" = 2 ] && sed -n 2p "$G162_T/a.out" | grep -q "^APD: the run is over"'
 _c162 "… and one census for both: ps is called once by the reset" '[ "$(wc -l < "$G162_T/a.calls" | tr -d " ")" = 1 ]'
 G162_B=$(_mk162 b); G162_PSLOG=""
 _pa162 "$G162_B" 61 reset > /dev/null 2> "$G162_T/b.err"; G162_BRC=$?
@@ -21075,7 +21075,7 @@ _c162 "post-commit after a signed commit: the pipeline is reset and stdout is Po
 _c162 "… stderr still says the pipeline was reset" 'grep -q "Pipeline reset after successful commit." "$G162_T/c.err"'
 G162_D=$(_mk162 d); git -C "$G162_D" -c user.email=t@t -c user.name=t commit -q --allow-empty -m task
 _pcm162 "$G162_D" 61 'APD_ORCHESTRATOR_COMMIT=1 git commit -m x' > "$G162_T/d.out" 2>/dev/null
-_c162 "… below the threshold stdout stays empty" '[ ! -s "$G162_T/d.out" ]'
+_c162 "… below the threshold the hook carries the cleanup and no census" 'grep -q "APD: the run is over" "$G162_T/d.out" && ! grep -q "leftover processes" "$G162_T/d.out"'
 G162_E=$(_mk162 e)
 _pcm162 "$G162_E" 50 'git commit -m unsigned' > "$G162_T/e.out" 2>/dev/null
 _c162 "an unsigned commit resets nothing and counts nothing (stdout empty, pipeline kept)" \
@@ -22911,6 +22911,27 @@ _c169 "the guards let every review role make the copy, run it, mutate it and com
 _c169 "the three review templates name the command; SPEC records §169; the script parses under /bin/bash" \
     '[ "$(grep -l "apd review-copy" "$APD_PLUGIN_ROOT"/templates/{reviewer,adversarial-reviewer,supervisor}-template.md | wc -l | tr -d " ")" = 3 ] && grep -q "Locked by §169" "$REPO_ROOT/docs/SPEC.md" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/review-copy"'
 rm -rf "$G169_T" "$G169_P"; rmdir "$G169_BASE" 2>/dev/null
+
+section "§170 The end of a run asks for its resources back"
+G170_T=$(mktemp -d)
+_c170() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+# what must be in the text wherever it is said: processes, containers with volumes, files, the limit
+_says170() { local w; for w in "Stop every process" "docker rm -f -v" "scratchpad" "Only what THIS run created" "No docker prune"; do printf '%s' "$1" | grep -qF -- "$w" || return 1; done; }
+_mk170() { local d="$G170_T/$1"; mkdir -p "$d"; ( cd "$d" && git init -q . && echo base > f.txt && git add f.txt && git -c user.email=t@t -c user.name=t commit -q -m base ); _v67_make_state "$d" "ADVERSARIAL:0:0:0" >/dev/null 2>&1; printf '%s' "$d"; }
+_pc170() { ( cd "$1" && jq -cn --arg c "$2" --arg d "$1" '{tool_input:{command:$c},cwd:$d}' | APD_ORPHAN_WARN=off APD_PROJECT_DIR="$1" bash "$APD_PLUGIN_ROOT/bin/adapter/cc/pipeline-post-commit" 2>/dev/null ); }
+G170_A=$(_mk170 a); G170_J=$(_pc170 "$G170_A" "APD_ORCHESTRATOR_COMMIT=1 git commit -m 'feat: x'")
+_c170 "a signed commit that ends the run: the cleanup reaches the model as PostToolUse additionalContext, with no leftover census to report" \
+    '[ ! -f "$G170_A/.apd/pipeline/spec.done" ] && [ "$(printf "%s" "$G170_J" | jq -r .hookSpecificOutput.hookEventName)" = PostToolUse ] && _says170 "$(printf "%s" "$G170_J" | jq -r .hookSpecificOutput.additionalContext)"'
+G170_B=$(_mk170 b)
+_c170 "a call that ends no run says nothing" '[ -z "$(_pc170 "$G170_B" "git status")" ] && [ -f "$G170_B/.apd/pipeline/spec.done" ]'
+G170_O=$(cd "$G170_B" && APD_ORPHAN_WARN=off APD_PROJECT_DIR="$G170_B" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-advance" reset 2>/dev/null); G170_RC=$?
+_c170 "a reset by hand prints it too, and exits 0" '[ "$G170_RC" -eq 0 ] && _says170 "$G170_O"'
+_c170 "workflow, both guides and both finish skills carry the duty" \
+    'grep -q "^## 4b. Release what the run used" "$APD_PLUGIN_ROOT/rules/workflow.md" && [ -z "$(grep -L "^## After the commit — release what the run used" "$REPO_ROOT/skills/apd-pipeline-guide/SKILL.md" "$APD_PLUGIN_ROOT/skills/apd-pipeline-guide/SKILL.md"; grep -L "have been released" "$REPO_ROOT/skills/apd-finish/SKILL.md" "$APD_PLUGIN_ROOT/skills/apd-finish/SKILL.md")" ]'
+_c170 "every shipped agent template tells its role to leave nothing behind" \
+    '[ -z "$(grep -L "Leave nothing running and nothing behind" "$APD_PLUGIN_ROOT"/templates/{agent,reviewer,adversarial-reviewer,supervisor}-template.md "$APD_PLUGIN_ROOT"/templates/codex/agents/*.md "$APD_PLUGIN_ROOT"/templates/stack/*/agents/*)" ]'
+_c170 "run-cleanup.sh parses under /bin/bash; SPEC records §170" '/bin/bash -n "$APD_PLUGIN_ROOT/bin/lib/run-cleanup.sh" && grep -q "Locked by §170" "$REPO_ROOT/docs/SPEC.md"'
+rm -rf "$G170_T"
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

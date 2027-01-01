@@ -2414,6 +2414,8 @@ EOF
         # Reset completed cleanly — drop the in-progress marker.
         rm -f "$PIPELINE_DIR/.reset-in-progress" 2>/dev/null
         echo "Pipeline reset. Ready for new task."
+        # the post-commit hook discards this output and says it itself
+        ( source "$SCRIPT_DIR/../lib/run-cleanup.sh" && _rc_cleanup_text && echo ) || true
         _pc_run   # one census for the run-end field and the warning below
         _ev_run_end "$_EV_END_STATUS"
         _PC_TXT=$(_pc_warn_text)

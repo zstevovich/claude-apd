@@ -187,7 +187,10 @@
      pass an optional learning string to populate "New rule"
      — defaults to "None"; skipping the reset causes telemetry loss)
    ↓
-9. FINISH — /apd-finish for push/PR/keep decision
+9. RELEASE RESOURCES — stop every process, remove every container/database and
+   delete every temporary file this run created (§4b). Not optional.
+   ↓
+10. FINISH — /apd-finish for push/PR/keep decision
 ```
 
 **Every step is mechanically enforced. You cannot skip ahead.**
@@ -640,6 +643,34 @@ Before EVERY commit:
 Before EVERY push to staging/production:
 - [ ] All of the above
 - [ ] User explicitly approved the push
+
+## 4b. Release what the run used — MANDATORY at the end of every run
+
+A run is finished when it has left nothing behind, not when the commit lands.
+The same holds for a run that was rolled back, abandoned or reset.
+
+- **Every agent cleans up after itself** before it reports: processes, containers,
+  databases, copies of the tree. Anything the next step still needs is named in
+  the report with its path, name or PID.
+- **The orchestrator releases the rest** after the commit, before reporting the
+  task finished or starting the next one:
+  1. Stop every process the run started — background commands, servers,
+     watchers, `tail -f`, test runners — by task id or PID.
+  2. Remove its containers and databases with their volumes:
+     `docker rm -f -v <name>` (without `-v` the anonymous volume stays), then
+     its named volumes and networks.
+  3. Delete its temporary files: the contents of this session's scratchpad and
+     the directories made elsewhere (`mktemp`, `$TMPDIR`). Keep only what the
+     user asked to keep.
+  4. Check (`docker ps -a`, `ps`, `ls`) and report in one line what was released
+     and what could not be.
+- **Start things so they can be found again:** `docker run --rm --name
+  <task>-<purpose>`, temporary files only in the scratchpad, and in a script a
+  `trap` that removes what it made.
+- **Only what this run created.** Other sessions and the user have their own
+  containers, processes and files on this machine. Never `docker … prune`, never
+  `pkill` or `rm` by a general name. If you cannot tell whose something is,
+  leave it and name it to the user.
 
 ## 5. Human gate
 

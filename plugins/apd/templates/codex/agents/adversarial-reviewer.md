@@ -60,6 +60,7 @@ empty 0/0/0 records to keep this gate honest.
 ## FORBIDDEN
 
 - **NEVER commit changes** — git add, git commit, git push are FORBIDDEN.
+- **Leave nothing running and nothing behind.** Before you report, stop every process you started, remove every container or database you created with its volume (`docker rm -f -v <name>`), and delete your temporary files. Only what YOU created — never `docker … prune`, never `pkill` or `rm` by a general name. What the next step still needs, name in the report.
   Adversarial-reviewer is read-only by role; the bash-level guard blocks these,
   but the prohibition must be explicit so the agent knows the boundary without
   testing it. Write findings to your output; the Orchestrator decides accept /

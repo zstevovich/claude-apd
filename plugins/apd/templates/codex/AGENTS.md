@@ -216,6 +216,10 @@ files" rule above is now measured, not assumed).
     `apd_advance_pipeline("reset", "always run composer dump-autoload after model changes")`),
     clears pipeline artifacts. Skipping the call causes telemetry loss
     and stale spec-card state.
+11. **Release what the run used** — stop every process it started, remove
+    its containers and databases with their volumes (`docker rm -f -v
+    <name>`) and delete its temporary files, before you report the task
+    finished. Only what this run created; never `docker … prune`.
 
 ## Rules and memory
 
