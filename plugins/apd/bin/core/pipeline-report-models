@@ -91,7 +91,12 @@ $4 == "served" {
 }
 $4 == "blind" {
     a = field($5, "agent"); um = field($5, "user_msgs")
-    if (um ~ /^[0-9]+$/) { nseen++; if (um + 0 > 0) { nopen++; opn[nopen] = $1 "  " a "  " um " message(s), " (field($5, "user_chars") + 0) " characters  (" $6 ")" } }
+    if (um !~ /^[0-9]+$/) next
+    # a resumed reviewer stops again under the same id: one pass, its last count
+    id = field($5, "id"); k = (id == "" ? "line" NR : $3 " " id)
+    if (!(k in bi)) bi[k] = ++nseen
+    bm[bi[k]] = um + 0
+    bl[bi[k]] = $1 "  " a "  " um " message(s), " (field($5, "user_chars") + 0) " characters  (" $6 ")"
     next
 }
 $4 == "request" {
@@ -124,6 +129,7 @@ END {
         nk = asorti_compat(req, keys)
         for (i = 1; i <= nk; i++) printf "    %-60s x%d\n", keys[i], req[keys[i]]
     }
+    for (i = 1; i <= nseen; i++) if (bm[i] > 0) opn[++nopen] = bl[i]
     if (nseen > 0) {
         print ""
         printf "  Adversarial passes measured for blindness: %d, not blind: %d\n", nseen, nopen

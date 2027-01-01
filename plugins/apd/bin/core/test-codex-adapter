@@ -22763,7 +22763,7 @@ _c168 "no transcript in the payload, one that does not exist, a directory: not m
 G168_D=$(_mk168 d); _stop168 "$G168_D" code-reviewer "$G168_T/two.jsonl"
 _c168 "another role is not blind by contract: nothing measured for it" \
     '_ml168 "$G168_D" | grep -q "agent=code-reviewer" && ! _ml168 "$G168_D" | grep -q user_msgs && ! grep -q "not blind" "$G168_D.out"'
-_ml168 "$G168_B" >> "$G168_A/.claude/memory/pipeline-models.log"
+_ml168 "$G168_B" | sed "s/id=a168/id=b168/" >> "$G168_A/.claude/memory/pipeline-models.log"
 G168_R=$( cd "$G168_A" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_A" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
 mkdir "$G168_T/slow"; printf '#!/bin/bash\ncase "$*" in *forwardedIntent*) sleep 4 ;; esac\nexec /usr/bin/grep "$@"\n' > "$G168_T/slow/grep"; chmod +x "$G168_T/slow/grep"
 G168_E=$(_mk168 e); ( PATH="$G168_T/slow:$PATH"; _stop168 "$G168_E" adversarial-reviewer "$G168_T/two.jsonl" )
@@ -22773,6 +22773,15 @@ _c168 "apd report models: two passes measured, one not blind, its counts, when C
     'printf "%s" "$G168_R" | grep -q "measured for blindness: 2, not blind: 1" && printf "%s" "$G168_R" | grep -q "2 message(s), 12 characters" && printf "%s" "$G168_R" | grep -q "in auto mode" && ! printf "%s" "$G168_R" | grep -q "FORWARD_USER_INTENT"'
 G168_R=$( cd "$G168_D" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_D" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
 _c168 "… and says nothing of blindness when no pass was measured" '! printf "%s" "$G168_R" | grep -q blindness'
+# the same message again under its own time (a compaction or a resume), then another with the same words
+_fw168() { jq -cn --arg p "$1" --arg t "$2" --arg u "$3" '{type:"attachment",attachment:{type:"queued_command",prompt:$p,source_uuid:$u,timestamp:$t,forwardedIntent:{source:"typed"}}}'; }
+{ _fw168 kreni 2027-01-01T10:00:00.000Z u1; _fw168 kreni 2027-01-01T10:00:00.000Z u2; _fw168 kreni 2027-01-01T11:00:00.000Z u3; _fw168 dalje 2027-01-01T11:00:00.000Z u4; } > "$G168_T/again.jsonl"
+G168_F=$(_mk168 f); _stop168 "$G168_F" adversarial-reviewer "$G168_T/two.jsonl"; _stop168 "$G168_F" adversarial-reviewer "$G168_T/again.jsonl"
+_c168 "a message copied in again after a compaction or a resume is one message; the same words typed at another time are another" \
+    '_ml168 "$G168_F" | tail -1 | grep -q " user_msgs=3 user_chars=15|"'
+G168_R=$( cd "$G168_F" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_F" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
+_c168 "… and a reviewer that stopped twice under one id is one pass in the report, with its last count" \
+    'printf "%s" "$G168_R" | grep -q "measured for blindness: 1, not blind: 1" && printf "%s" "$G168_R" | grep -q "3 message(s), 15 characters" && ! printf "%s" "$G168_R" | grep -q "2 message(s)"'
 _c168 "the reviewer template says the copied messages are not to be used, and how to report them" \
     'grep -q "What the user said to the coordinator session" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md" && grep -q "Do NOT use them" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md"'
 _c168 "the CC guide says not to write intent or suspicions into the session before the adversarial pass has ended" \
@@ -22780,6 +22789,77 @@ _c168 "the CC guide says not to write intent or suspicions into the session befo
 _c168 "SPEC records §168; both scripts parse under /bin/bash" \
     'grep -q "Locked by §168" "$REPO_ROOT/docs/SPEC.md" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/track-agent" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models"'
 rm -rf "$G168_T"
+
+# ============================================================================
+# §169 — apd review-copy: a copy of the project a review role may run and break.
+# What must hold: nothing the guards keep from a role gets into it, no link leads
+# back to the project, the project is only read, a failed copy leaves nothing.
+# ============================================================================
+section "§169 apd review-copy: the copy a review role works on"
+G169_BASE="/tmp/claude-$(id -u)/apd-g169"; mkdir -p "$G169_BASE"
+G169_T=$(mktemp -d "$G169_BASE/s.XXXXXX"); G169_S="$G169_T/scratchpad"; mkdir "$G169_S"; G169_S=$(cd "$G169_S" && pwd -P)
+G169_P=$(mktemp -d -t apd-g169.XXXXXX); G169_P=$(cd "$G169_P" && pwd -P)
+_c169() { if eval "$2"; then pass "$1"; PASSES=$((PASSES + 1)); else fail "$1"; FAILS=$((FAILS + 1)); fi; }
+(
+    cd "$G169_P" && git init -q . && git config user.email a@b.c && git config user.name t
+    mkdir -p src .apd/pipeline .claude/memory .claude/scripts docs config vendor/pkg/.git "dir sp"
+    printf 'PROJECT_NAME=g169\n' > .apd/config; printf '.apd/pipeline/\n.claude/memory/\nvendor/\n.env\n' > .gitignore
+    echo old > src/a.php; echo gone > src/gone.php; echo sp > "dir sp/x y.php"; printf '#!/bin/sh\n' > src/run.sh; chmod +x src/run.sh
+    echo K > config/server.pem; echo K > config/.env.production; echo K > .env; echo ok > .env.example; echo K > service-account.txt
+    echo S > .claude/scripts/in.sh; echo S > .claude/scripts/out.sh
+    ln -s a.php src/ok.link; ln -s "$G169_P/src/a.php" src/abs.link; ln -s ../../.. src/up.link
+    mkdir vendor/sub; echo "gitdir: $G169_P/.git" > vendor/sub/.git; echo K > vendor/sub/.env; echo K > vendor/sub/.env.local
+    echo lib > vendor/pkg/l.php; echo K > vendor/pkg/ca.pem; echo K > vendor/pkg/.git/config; ln -s "$G169_P" vendor/out.link; ln -s pkg vendor/in.link
+    git add -A . && git commit -qm base
+    echo LEAK > .claude/memory/m.md; git add -f .claude/memory/m.md; echo LEAK > .apd/pipeline/spec-card.md; git add -f .apd/pipeline/spec-card.md; git commit -qm tracked-state
+    echo new > src/a.php; rm src/gone.php; echo fresh > src/novo.php; echo c > "src/štampa.php"; echo T >> .claude/scripts/in.sh; echo LEAK > docs/draft.md
+    printf 'src/a.php\nsrc/gone.php\nsrc/novo.php\n"src/\\305\\241tampa.php"\n.claude/scripts/in.sh\n.apd/pipeline/spec-card.md\n' > .apd/pipeline/.reviewed-files
+) > /dev/null 2>&1
+_sum169() { ( cd "$G169_P" && { find . -type f -exec cksum {} + | sort; find . | sort; } | cksum ); }
+_rc169() { APD_PROJECT_DIR="$G169_P" bash "$APD_PLUGIN_ROOT/bin/apd" review-copy "$@" 2>&1; }
+git -C "$G169_P" status > /dev/null 2>&1; G169_B=$(_sum169)
+G169_O=$(_rc169 "$G169_S/w" --with vendor); G169_RC=$?; G169_W="$G169_S/w"
+G169_H=$(_rc169 "$G169_S/h" --head); G169_HRC=$?
+_c169 "working tree: changed, untracked in scope (a quoted name too), a name with a space, the exec bit and --with vendor are in; a deleted file is not" \
+    '[ "$G169_RC" = 0 ] && [ "$(cat "$G169_W/src/a.php")" = new ] && [ -f "$G169_W/src/novo.php" ] && [ -f "$G169_W/src/štampa.php" ] && [ -f "$G169_W/dir sp/x y.php" ] && [ -x "$G169_W/src/run.sh" ] && [ -f "$G169_W/vendor/pkg/l.php" ] && [ ! -e "$G169_W/src/gone.php" ]'
+_c169 "--head: the tree before the task, without untracked files" \
+    '[ "$G169_HRC" = 0 ] && [ "$(cat "$G169_S/h/src/a.php")" = old ] && [ -f "$G169_S/h/src/gone.php" ] && [ ! -e "$G169_S/h/src/novo.php" ] && [ ! -e "$G169_S/h/vendor" ]'
+_c169 "pipeline state and APD memory are in neither copy, tracked or listed in the scope; an untracked draft outside the scope is not either" \
+    '! grep -rq LEAK "$G169_W" && ! grep -rq LEAK "$G169_S/h" && [ ! -e "$G169_W/.apd" ]'
+_c169 "no secret in either copy, nor from --with, and .env.example is there" \
+    '! grep -rqx K "$G169_W" && ! grep -rqx K "$G169_S/h" && [ -f "$G169_W/.env.example" ] && printf "%s" "$G169_O" | grep -q "config/server.pem"'
+_c169 "agent configuration only when it is in the review scope" \
+    '[ -f "$G169_W/.claude/scripts/in.sh" ] && [ ! -e "$G169_W/.claude/scripts/out.sh" ]'
+_c169 "no link leads out of either copy; one that stays inside is kept" \
+    '[ -L "$G169_W/src/ok.link" ] && [ -L "$G169_W/vendor/in.link" ] && [ ! -L "$G169_W/src/abs.link" ] && [ ! -L "$G169_W/src/up.link" ] && [ ! -L "$G169_W/vendor/out.link" ] && [ ! -L "$G169_S/h/src/abs.link" ] && [ ! -L "$G169_S/h/src/up.link" ]'
+_c169 "no .git in the copy, and the project is unchanged" '[ -z "$(find "$G169_W" "$G169_S/h" -name .git)" ] && [ "$(_sum169)" = "$G169_B" ]'
+ln -s "$G169_P" "$G169_S/lnk"
+_rf169() { _rc169 "$@" > /dev/null; [ $? -ne 0 ]; }
+_c169 "refused: an existing target, one outside the scratchpad, relative, through a link into the project, no target" \
+    '_rf169 "$G169_W" && _rf169 "$G169_P/x" && _rf169 rel/x && _rf169 "$G169_S/lnk/x" && _rf169 && [ ! -e "$G169_P/x" ] && [ "$(cat "$G169_W/src/a.php")" = new ]'
+ln -s vendor "$G169_P/vlink"
+_c169 "refused --with: outside, the project itself, APD state, git, a link, a missing directory" \
+    '_rf169 "$G169_S/n" --with ../ && _rf169 "$G169_S/n" --with . && _rf169 "$G169_S/n" --with .apd && _rf169 "$G169_S/n" --with .claude/memory && _rf169 "$G169_S/n" --with .git && _rf169 "$G169_S/n" --with vlink && _rf169 "$G169_S/n" --with nope'
+rm "$G169_P/vlink"
+mkdir "$G169_T/bin"; printf '#!/bin/sh\nexit 1\n' > "$G169_T/bin/tar"; chmod +x "$G169_T/bin/tar"
+G169_F=$( PATH="$G169_T/bin:$PATH"; _rc169 "$G169_S/n" ); G169_FRC=$?
+_c169 "a copy that fails half way: not exit 0, no target, nothing left beside it" \
+    '[ "$G169_FRC" -ne 0 ] && [ ! -e "$G169_S/n" ] && [ "$(ls -A "$G169_S" | sort | tr "\n" " ")" = "h lnk w " ]'
+cp -R "$APD_PLUGIN_ROOT/bin" "$G169_T/pbin"; cp "$APD_PLUGIN_ROOT/VERSION" "$G169_T/VERSION"; sed 's/^SECRET_EXTENSIONS=/SECRET_EXTS=/' "$APD_PLUGIN_ROOT/bin/core/guard-secrets" > "$G169_T/pbin/core/guard-secrets"
+mkdir "$G169_T/plug"; mv "$G169_T/pbin" "$G169_T/plug/bin"; mv "$G169_T/VERSION" "$G169_T/plug/VERSION"
+APD_PROJECT_DIR="$G169_P" bash "$G169_T/plug/bin/core/review-copy" "$G169_S/n" > "$G169_T/nolist" 2>&1; G169_LRC=$?
+_c169 "secret lists that cannot be read from guard-secrets: no copy" '[ "$G169_LRC" -ne 0 ] && grep -q "secret lists" "$G169_T/nolist" && [ ! -e "$G169_S/n" ]'
+sed 's/^  .id_rsa.$/  "novo.php"/' "$APD_PLUGIN_ROOT/bin/core/guard-secrets" > "$G169_T/plug/bin/core/guard-secrets"
+APD_PROJECT_DIR="$G169_P" bash "$G169_T/plug/bin/core/review-copy" "$G169_S/n" > /dev/null 2>&1
+_c169 "a name added to guard-secrets is left out of the copy too (one list)" '[ -f "$G169_S/n/src/a.php" ] && [ ! -e "$G169_S/n/src/novo.php" ]'
+# the three review roles may run it, and work on the result, through the real CC shims
+_g169() { jq -cn --arg a "$2" --arg c "$3" --arg d "$G169_P" '{hook_event_name:"PreToolUse",tool_name:"Bash",agent_type:$a,agent_id:"a169",cwd:$d,tool_input:{command:$c}}' | ( cd "$G169_P" && env -u APD_RUNTIME APD_PROJECT_DIR="$G169_P" bash "$APD_PLUGIN_ROOT/bin/adapter/cc/$1" > /dev/null 2>&1 ); }
+_all169() { local a g; for a in code-reviewer adversarial-reviewer supervisor; do for g in guard-bash-scope guard-spec-blind guard-secrets guard-git; do _g169 "$g" "$a" "$1" || { echo "  refused: $g $a: $1" >&2; return 1; }; done; done; }
+_c169 "the guards let every review role make the copy, run it, mutate it and compare it" \
+    '_all169 "bash .claude/bin/apd review-copy $G169_S/r1 --with vendor" && _all169 "cd $G169_W && vendor/bin/phpunit tests/Unit" && _all169 "sed -i.bak s/new/bad/ $G169_W/src/a.php" && _all169 "diff -ru $G169_S/h $G169_W" && _all169 "grep -rn foo $G169_W"'
+_c169 "the three review templates name the command; SPEC records §169; the script parses under /bin/bash" \
+    '[ "$(grep -l "apd review-copy" "$APD_PLUGIN_ROOT"/templates/{reviewer,adversarial-reviewer,supervisor}-template.md | wc -l | tr -d " ")" = 3 ] && grep -q "Locked by §169" "$REPO_ROOT/docs/SPEC.md" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/review-copy"'
+rm -rf "$G169_T" "$G169_P"; rmdir "$G169_BASE" 2>/dev/null
 
 section "Summary"
 echo "  ${G}PASS:${R} $PASSES"

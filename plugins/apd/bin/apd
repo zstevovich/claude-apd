@@ -18,6 +18,7 @@
 #   stack [--json]    Detect supported stacks in repo (v6.11+)
 #   scaffold <stack>  Generate stack-specific agents + skills (v6.12+)
 #   audit-drift       Detect drift vs framework baseline (v6.10+)
+#   review-copy <dir> Copy of the project in the scratchpad for a review role
 #   test              Quick static hook test
 #   toggle [on|off]   Toggle claude-apd plugin in CC settings (smart-detection)
 
@@ -86,6 +87,9 @@ case "$CMD" in
         ;;
     git-remote|gitremote)
         exec bash "$CORE_DIR/git-remote-resolve" "$@"
+        ;;
+    review-copy|rcp)
+        exec bash "$CORE_DIR/review-copy" "$@"
         ;;
     env)
         exec bash "$CORE_DIR/env-info" "$@"
@@ -221,6 +225,7 @@ case "$CMD" in
         echo "    sync-role         Merge the integration branch into the current worktree (run from inside it, --from <branch>)"
         echo "    reload-done       Clear the agent-reload marker after /reload-plugins (unblocks dispatch)"
         echo "    git-remote        Resolve the push remote (no origin assumption; --report | --set-remote <name>)"
+        echo "    review-copy <dir> Copy of the project in the scratchpad for a review role (--head, --with <ignored dir>)"
         echo "    env               Platform + portability cheat-sheet (GNU/Linux → macOS/BSD)"
         echo "    test              Quick static hook test"
         echo "    toggle [on|off]   Toggle claude-apd in CC settings (smart-detection)"

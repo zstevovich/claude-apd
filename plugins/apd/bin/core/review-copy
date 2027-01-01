@@ -1,0 +1,226 @@
+#!/bin/bash
+# APD review-copy — a copy of the project a review role may run, change and break.
+#
+# A reviewer proves a finding by running code, and it may write only in the
+# session scratchpad. Each one used to build its own copy with a loop over
+# `git status`, `tar` or `rsync --exclude '*.pem'`; the guards cannot read the
+# targets of such a loop and refused it (efiskalizacija 2027-01-01: 6 of the 11
+# blocks of one run). This command makes the copy, and leaves out what a copy
+# must not carry: a file under the scratchpad is outside the reach of
+# guard-spec-blind, so pipeline state copied there would be open to the
+# adversarial reviewer.
+#
+# Usage:
+#   review-copy <new dir in the scratchpad> [--head] [--with <dir>]...
+#     --head        the state of HEAD (before the task) instead of the working tree
+#     --with <dir>  also copy a directory git ignores (vendor, node_modules);
+#                   path relative to the project root, repeatable
+#
+# Copied: files git tracks, and untracked files of the review scope
+# (.apd/pipeline/.reviewed-files). Left out, and said so: secrets (the lists of
+# guard-secrets, plus .env files), .git, pipeline state and APD memory always;
+# .apd/.claude/.codex/.agents files unless they are in the review scope; other
+# untracked files; links that lead out of the copy; submodules.
+#
+# The project is only read. The target must not exist. Exit 0 = the copy is
+# complete; anything else = no copy was left behind.
+
+source "$(dirname "$0")/../lib/resolve-project.sh"
+source "$(dirname "$0")/../lib/style.sh"
+source "$(dirname "$0")/../lib/path-canon.sh"
+set -u
+
+_die() { echo "review-copy: $1" >&2; exit "${2:-1}"; }
+_usage() { _die "usage: apd review-copy <new dir in the scratchpad> [--head] [--with <dir>]..." 2; }
+
+TARGET="" HEAD_MODE=0 WITH=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --head) HEAD_MODE=1; shift ;;
+    --with) [ $# -ge 2 ] || _usage; WITH+=("$2"); shift 2 ;;
+    -*) _usage ;;
+    *) [ -z "$TARGET" ] || _usage; TARGET="$1"; shift ;;
+  esac
+done
+[ -n "$TARGET" ] || _usage
+case "$TARGET" in /*) ;; *) _die "give the target as an absolute path" 2 ;; esac
+TARGET="${TARGET%/}"
+DEST=$(_canon_abs "$TARGET")
+_is_session_scratchpad "$DEST" || _die "the target must be inside the session scratchpad: $TARGET" 2
+{ [ -e "$TARGET" ] || [ -L "$TARGET" ]; } && _die "the target already exists — use a new name, nothing is overwritten: $TARGET" 2
+
+command -v python3 >/dev/null 2>&1 || _die "python3 is needed and was not found"
+git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || _die "not a git checkout: $PROJECT_DIR"
+
+# One list of secrets: the guard's own, read from its source. An array ends at a
+# line that is only `)`, or on its first line (a comment inside ends in `)` too).
+_list() { awk -v k="$1=(" 'index($0, k) == 1 { on = 1 } on { print } on && ($0 == ")" || (++l == 1 && /\)$/)) { exit }' "$(dirname "$0")/guard-secrets"; }
+BLOCKED_PATTERNS=(); SECRET_EXTENSIONS=()
+eval "$(_list BLOCKED_PATTERNS)"; eval "$(_list SECRET_EXTENSIONS)"
+{ [ "${#BLOCKED_PATTERNS[@]}" -gt 0 ] && [ "${#SECRET_EXTENSIONS[@]}" -gt 0 ]; } || _die "could not read the secret lists of guard-secrets"
+
+mkdir -p "$(dirname "$DEST")" || _die "cannot create $(dirname "$DEST")"
+# Built beside the target and renamed at the end: a copy under its final name is whole.
+PART=$(mktemp -d "$(dirname "$DEST")/.review-copy.XXXXXX") || _die "cannot create a directory beside $DEST"
+trap 'rm -rf "$PART"' EXIT
+trap 'exit 130' INT TERM HUP
+
+RC_PATTERNS=$(printf '%s\n' "${BLOCKED_PATTERNS[@]}") RC_EXTS=$(printf '%s\n' "${SECRET_EXTENSIONS[@]}") \
+python3 -I - "$PROJECT_DIR" "$PIPELINE_DIR" "$APD_MEMORY_DIR" "$PART" "$DEST" "$HEAD_MODE" ${WITH[@]+"${WITH[@]}"} <<'PY'
+import os, re, stat, subprocess, sys
+fs = os.fsencode
+proj, pipe, mem, part, dest = [fs(a) for a in sys.argv[1:6]]
+head, withs = sys.argv[6] == "1", [fs(a) for a in sys.argv[7:]]
+proj = os.path.realpath(proj)
+closed = [os.path.realpath(pipe), os.path.realpath(mem)]
+pats = [fs(x) for x in os.environ["RC_PATTERNS"].split("\n") if x]
+exts = {fs(x) for x in os.environ["RC_EXTS"].split("\n") if x}
+TOOL = {b".apd", b".claude", b".codex", b".agents"}
+tree = os.path.join(part, b"tree")
+os.mkdir(tree)
+
+def die(m):
+    sys.stderr.write("review-copy: " + m + "\n"); sys.exit(1)
+def show(p): return p.decode("utf-8", "backslashreplace")
+def git(*a, **k):
+    r = subprocess.run([b"git", b"-C", proj] + [fs(x) for x in a], stdout=subprocess.PIPE, **k)
+    if r.returncode: die("git %s failed" % show(fs(a[0])))
+    return r.stdout
+def under(p, d): return p == d or p.startswith(d.rstrip(b"/") + b"/")
+
+def secret(rel):
+    base = rel.rsplit(b"/", 1)[-1]
+    if base == b".env" or (base.startswith(b".env.") and base.rsplit(b".", 1)[-1] not in (b"example", b"sample", b"dist", b"template")):
+        return True
+    return any(p in rel for p in pats) or any(c in exts for c in base.split(b".")[1:])
+
+# .reviewed-files is written with git's default quoting of unusual names
+def unquote(l):
+    if not (len(l) > 1 and l[:1] == b'"' and l[-1:] == b'"'): return l
+    esc = {b"n": b"\n", b"t": b"\t", b"r": b"\r", b"a": b"\a", b"b": b"\b", b"f": b"\f", b"v": b"\v"}
+    return re.sub(rb"\\([0-7]{3}|.)", lambda m: bytes([int(m[1], 8) & 255]) if len(m[1]) == 3 else esc.get(m[1], m[1]), l[1:-1])
+scope = None
+try:
+    with open(os.path.join(pipe, b".reviewed-files"), "rb") as f:
+        scope = [unquote(l) for l in f.read().split(b"\n") if l]
+except OSError: pass
+inscope = set(scope or [])
+
+left = {}
+def leave(why, rel): left.setdefault(why, []).append(rel)
+real = {}
+def physdir(d):
+    if d not in real: real[d] = os.path.realpath(os.path.join(proj, d))
+    return real[d]
+
+def wanted(rel):
+    parts = rel.split(b"/")
+    if b".git" in parts: return False
+    here = os.path.join(physdir(os.path.dirname(rel)), parts[-1])
+    if any(under(here, c) for c in closed) or b".apd/pipeline/" in b"/" + rel:
+        leave("pipeline state and APD memory", rel); return False
+    if secret(rel): leave("secrets", rel); return False
+    if TOOL & set(parts[:-1]) and rel not in inscope:
+        leave("agent and APD configuration", rel); return False
+    return True
+
+def top(*a): return [x for x in git("ls-files", "-z", *a).split(b"\0") if x]
+pick, seen = [], set()
+def add(rel):
+    if rel in seen or not wanted(rel): return
+    seen.add(rel)
+    try: m = os.lstat(os.path.join(proj, rel)).st_mode
+    except OSError: return                       # deleted in the working tree
+    if stat.S_ISREG(m) or stat.S_ISLNK(m): pick.append(rel)
+    elif stat.S_ISDIR(m): leave("submodules", rel)
+    else: leave("special files", rel)
+
+if os.path.realpath(git("rev-parse", "--show-toplevel").rstrip(b"\n")) != proj:
+    prefix = git("rev-parse", "--show-prefix").rstrip(b"\n")
+    # git diff names are relative to the repository, ls-files names to the project
+    inscope |= {s[len(prefix):] for s in inscope if s.startswith(prefix)}
+
+if head:
+    names = []
+    for e in git("ls-tree", "-r", "-z", "HEAD").split(b"\0"):
+        if not e: continue
+        meta, rel = e.split(b"\t", 1)
+        if meta.startswith(b"160000"): leave("submodules", rel)
+        elif wanted(rel): names.append(rel)
+    if names:
+        env = dict(os.environ, GIT_INDEX_FILE=os.fsdecode(os.path.join(part, b"index")))
+        pre = git("rev-parse", "--show-prefix").rstrip(b"\n")
+        git("read-tree", "HEAD", env=env)
+        git("checkout-index", "-z", "--stdin", b"--prefix=" + os.path.join(part, b"raw") + b"/", input=b"\0".join(names) + b"\0", env=env)
+        os.rmdir(tree)
+        os.rename(os.path.join(part, b"raw", pre.rstrip(b"/")) if pre else os.path.join(part, b"raw"), tree)
+    count = len(names)
+else:
+    for rel in top("--cached"): add(rel)
+    for rel in top("--others", "--exclude-standard"):
+        if rel in inscope: add(rel)
+        elif b"/" not in rel or not TOOL & set(rel.split(b"/")[:-1]): leave("untracked files outside the review scope", rel)
+
+extra = []
+for w in withs:
+    w = w.rstrip(b"/")
+    while w.startswith(b"./"): w = w[2:]
+    full = os.path.join(proj, w)
+    if not w or w.startswith(b"/") or b".." in w.split(b"/") or w == b".": die("--with takes a directory inside the project, relative to its root: " + show(w))
+    if os.path.islink(full) or not os.path.isdir(full): die("--with is not a directory (a link is not followed): " + show(w))
+    if not under(os.path.realpath(full), proj): die("--with leads out of the project: " + show(w))
+    if (TOOL | {b".git"}) & set(w.split(b"/")): die("--with does not take APD, agent or git directories: " + show(w))
+    for d, ds, fl in os.walk(full):
+        ds[:] = [x for x in ds if x != b".git" or os.path.islink(os.path.join(d, x))]
+        for n in fl + [x for x in ds if os.path.islink(os.path.join(d, x))]:
+            extra.append(os.path.relpath(os.path.join(d, n), proj))
+before = len(pick)
+for rel in extra: add(rel)
+pick_n = len(pick)
+if pick:
+    lst = os.path.join(part, b"list")
+    with open(lst, "wb") as f: f.write(b"".join(b"./" + p + b"\0" for p in pick))
+    env = dict(os.environ, COPYFILE_DISABLE="1")
+    a = subprocess.Popen([b"tar", b"-C", proj, b"-cf", b"-", b"--null", b"-T", lst], stdout=subprocess.PIPE, env=env)
+    b = subprocess.Popen([b"tar", b"-C", tree, b"-xf", b"-"], stdin=a.stdout, env=env)
+    a.stdout.close()
+    rb = b.wait(); ra = a.wait()
+    if ra or rb: die("the copy failed (tar %d/%d)" % (ra, rb))
+total = pick_n + (count if head else 0)
+if not total: die("nothing to copy")
+
+# A link that leads out of the copy would read, or write, the project itself.
+# Judged on the finished tree, by the file system; repeated, because a link may
+# go through another one.
+rt = os.path.realpath(tree)
+while True:
+    bad = []
+    for d, ds, fl in os.walk(tree):
+        for n in ds + fl:
+            p = os.path.join(d, n)
+            if os.path.islink(p) and (os.readlink(p).startswith(b"/") or not under(os.path.realpath(p), rt)): bad.append(p)
+    if not bad: break
+    for p in bad:
+        os.unlink(p); total -= 1
+        leave("links that lead out of the copy", os.path.relpath(p, tree))
+if os.path.lexists(dest): die("the target appeared while copying: " + show(dest))
+os.rename(tree, dest)
+
+print("Copy ready: %s (%d files, %s%s)" % (show(dest), total, "HEAD" if head else "working tree", "".join(", with " + show(w) for w in withs)))
+for why in sorted(left):
+    v = sorted(set(left[why]))
+    print("  left out — %s: %d" % (why, len(v)))
+    # names of pipeline files say nothing useful to a blind role; the rest help explain a failing test
+    if why != "pipeline state and APD memory":
+        for r in v[:8]: print("      " + show(r))
+        if len(v) > 8: print("      … and %d more" % (len(v) - 8))
+if scope is None: print("  no .reviewed-files: untracked files were not copied")
+elif not head:
+    print("  in the review scope: %d" % len(scope))
+    for r in scope[:60]: print("      " + show(r))
+    if len(scope) > 60: print("      … and %d more (.apd/pipeline/.reviewed-files)" % (len(scope) - 60))
+print("  No .git inside. Name files by the absolute path of the copy; a bare `.` is read as the project root.")
+PY
+RC=$?
+[ "$RC" -eq 0 ] || { echo "review-copy: no copy was made." >&2; exit 1; }
+exit 0
