@@ -1,5 +1,29 @@
 # Changelog
 
+## v8.3.2 — 2027-01-01
+
+The Claude Code hooks are wired the way Claude Code reads them now, and APD measures whether the adversarial pass was blind. Found while comparing APD with Claude Code 2.1.358.
+
+**`guard-lockfile` never ran.** Its `if` held a list of 18 rules joined with `|`; an `if` takes exactly one permission rule, so Claude Code skipped the hook on every call and lock files were not guarded. It is wired without `if`, and the script picks the lock files by name.
+
+**A guard that dies stops the call.** The nine enforcing PreToolUse guards carry `"onFailure": "block"` (Claude Code 2.1.295 or later): a guard that times out, cannot start or exits with a code other than 0 or 2 used to let the call through unjudged. The two advisory guards, `guard-bash-portability` and `guard-lockfile`, still fail open. The recommended Claude Code version is 2.1.295 (a warning); the hard minimum stays 2.1.139.
+
+**`track-agent` has 15 s** on SubagentStart and SubagentStop (was 3): cancelled stop hooks were found in real transcripts.
+
+**Was the adversarial pass blind?** Claude Code (seen from 2.1.351, in some sessions) copies messages of your session into the agents it starts. They arrive in the agent's context, not through a tool, so `guard-spec-blind` cannot see them. At the stop of an adversarial reviewer APD now counts them in the agent's transcript and writes a `blind` event (`user_msgs=`, `user_chars=`, never the words) to `<memory>/pipeline-models.log`, warns above zero, and `apd report models` lists the passes that were not blind. Nothing blocks on it. The adversarial reviewer's definition tells it not to use such text and to report it.
+
+**To turn the copying off**, put `"CLAUDE_CODE_FORWARD_USER_INTENT": "0"` in the `env` block of `~/.claude/settings.json`. Claude Code ignores it in a project's `settings.json` and `settings.local.json` (measured on 2.1.358), so `apd init` cannot do it for you. The variable is undocumented.
+
+**How it reaches a project.** The hooks come with the plugin update. `apd init` refreshes an unedited `adversarial-reviewer.md` at the next session start, with a backup, and merges into an edited one; the text takes effect in the session after that.
+
+Proof: §167 (hook wiring) and §168 (blindness, 9 rows). Before the bump the suite passed 3785/0 under bash 5 and /bin/bash 3.2 and 3780/0 on Linux ARM; test-system 36/0. New `test-cc-live` drives the hooks through a real Claude Code (10/0, not in CI). Trial on a copy of one real project's APD configuration: against v8.3.1, init changes only `adversarial-reviewer.md` (7 lines, backup kept), and a second init changes nothing.
+
+Stated:
+- No full pipeline run on a real project before the release; the first `blind` events come from use.
+- No transcript, or one over 20 MB, writes no event: absence is not a zero.
+- What turns the copying on by itself is not known.
+- Two full local runs under load had 4 red rows in §157 and §159; they passed alone and in the later full runs. The cause is not established.
+
 ## v8.3.1 — 2026-12-22
 
 **The hooks' event writer is bounded by the clock.** v8.3.0 waits for the `served`/`request` writer at most 40 rounds of `sleep 0.05` before ending it. On a slow machine each round costs more than it says: the macOS CI runner took about 4 s for the 40 rounds, past the 3 s limit of the SubagentStop hook, and a writer waiting in a child process finished its work before it was ended (one §166 row red on macOS CI, green on every local run). Both waits now also stop after 2 s on the clock (`$SECONDS`). Only a writer that hangs is affected; a normal write ends in milliseconds.

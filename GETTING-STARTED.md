@@ -21,7 +21,7 @@ Pick the runtime you use. The pipeline semantics (spec → builder → reviewer 
 
 ## A-Prerequisites
 
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) **v2.1.89+** recommended (v2.1.32+ minimum)
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) **v2.1.295+** recommended (v2.1.139+ minimum)
 
 > APD checks your Claude Code version automatically on session start. If it is below the recommended version, you will see a warning with instructions to update.
 
