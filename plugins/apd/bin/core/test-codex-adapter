@@ -22864,6 +22864,10 @@ _c169 "refused: a project root inside .claude, .apd or .git" '[ "$G169_ROOT" = 0
 ln -s .claude "$G169_P/cl"
 _c169 "--with .CLAUDE/memory, .Apd/pipeline and <link to .claude>/memory are refused" \
     '_rf169 "$G169_S/c" --with .CLAUDE/memory && _rf169 "$G169_S/c" --with .Apd/pipeline && _rf169 "$G169_S/c" --with cl/memory && [ ! -e "$G169_S/c" ]'
+mkdir -p "$G169_P/vendor/.docker"; echo K > "$G169_P/vendor/.docker/config.json"
+# U+212A is k and U+017F is s to the macOS file system; on Linux the names do not exist and are refused
+_rc169 "$G169_S/u1" --with "$(printf 'vendor/.doc\342\204\252er')" > /dev/null; _rc169 "$G169_S/u2" --with "$(printf '\305\277rc')" > /dev/null
+_c169 "a secret directory named with a letter the file system folds is still one" '! grep -rqx K "$G169_S" --include=config.json'
 rm "$G169_P/cl"; mkdir -p "$G169_P/vendor/up"; echo K > "$G169_P/vendor/up/Server.PEM"; _rc169 "$G169_S/c" --with vendor > /dev/null
 _c169 "a secret is a secret in capitals" '[ -f "$G169_S/c/vendor/pkg/l.php" ] && [ ! -e "$G169_S/c/vendor/up/Server.PEM" ]'
 # HEAD has a link where the working tree has a directory: --with must not unpack through it
@@ -22877,11 +22881,20 @@ G169_O=$(_rc169 "$G169_S/o"); _rc169 "$G169_S/o2" --head > /dev/null
 _c169 "a tracked file now behind a link out of the project is not copied, and that is said; no ../ link survives the rename" \
     '[ -f "$G169_S/o/src/a.php" ] && ! grep -rq OUTSIDE "$G169_S/o" && printf "%s" "$G169_O" | grep -q "behind a link out of the project: 1" && [ ! -L "$G169_S/o/esc" ] && [ ! -L "$G169_S/o2/esc" ]'
 _c169 "--head takes a file from git though its directory is a link on disk now, and runs no hook of the project" '[ -f "$G169_S/o2/d/f" ] && [ ! -e "$G169_T/hook.ran" ]'
+cp "$G169_P/.apd/pipeline/.reviewed-files" "$G169_T/scope"; echo .claude/memory/m.md >> "$G169_P/.apd/pipeline/.reviewed-files"
+mv "$G169_P/.claude/memory" "$G169_T/mem"; ln -s "$G169_T/mem" "$G169_P/.claude/memory"; _rc169 "$G169_S/m" --head > /dev/null
+rm "$G169_P/.claude/memory"; mv "$G169_T/mem" "$G169_P/.claude/memory"; cp "$G169_T/scope" "$G169_P/.apd/pipeline/.reviewed-files"
+_c169 "--head: tracked APD memory stays out though the directory is a link on disk and the scope lists it" '[ -f "$G169_S/m/src/a.php" ] && ! grep -rq LEAK "$G169_S/m"'
 mkdir "$G169_P/vendor/locked"; echo x > "$G169_P/vendor/locked/f"; chmod 000 "$G169_P/vendor/locked"
 G169_O=$(_rc169 "$G169_S/k" --with vendor); G169_KRC=$?; chmod 755 "$G169_P/vendor/locked"
 _c169 "a directory that cannot be read: no copy, not a shorter one" '[ "$G169_KRC" -ne 0 ] && [ ! -e "$G169_S/k" ] && printf "%s" "$G169_O" | grep -q "cannot read"'
 chmod 000 "$G169_P/src"; G169_O=$(_rc169 "$G169_S/k"); G169_KRC=$?; chmod 755 "$G169_P/src"
 _c169 "… and the same for a tracked file in one" '[ "$G169_KRC" -ne 0 ] && [ ! -e "$G169_S/k" ] && printf "%s" "$G169_O" | grep -q "cannot read"'
+mkdir "$G169_P/nov"; echo x > "$G169_P/nov/n.php"; echo nov/n.php >> "$G169_P/.apd/pipeline/.reviewed-files"; chmod 000 "$G169_P/nov"; _rc169 "$G169_S/k" > /dev/null; G169_KRC=$?; chmod 755 "$G169_P/nov"
+_c169 "… and for an untracked scope file git itself could not list" '[ "$G169_KRC" -ne 0 ] && [ ! -e "$G169_S/k" ]'
+( cd "$G169_T/victim" && git init -q . && echo F > foreign && git add foreign ) > /dev/null 2>&1
+GIT_DIR="$G169_T/victim/.git" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.worktree GIT_CONFIG_VALUE_0="$G169_T/victim" _rc169 "$G169_S/ge" > /dev/null
+_c169 "GIT_* variables of the caller do not choose the repository" '[ -f "$G169_S/ge/src/run.sh" ]'
 mkdir -p "$G169_P/service-account/keys"; echo K > "$G169_P/service-account/keys/prod.txt"; echo ok > "$G169_P/vendor/plain"; ln -s service-account "$G169_P/sa"
 _rc169 "$G169_S/sa" --with sa/keys --with vendor > /dev/null
 _c169 "a secret directory reached by the name of a link is still one" '[ -f "$G169_S/sa/vendor/plain" ] && [ ! -e "$G169_S/sa/sa/keys/prod.txt" ]'

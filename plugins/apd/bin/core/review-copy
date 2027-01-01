@@ -56,7 +56,7 @@ command -v python3 >/dev/null 2>&1 || _die "python3 is needed and was not found"
 case "$(_proj_canon | LC_ALL=C tr 'A-Z' 'a-z' | sed 's#/\.claude/worktrees/#/#g')/" in
   */.apd/*|*/.claude/*|*/.codex/*|*/.agents/*|*/.git/*) _die "the project root is inside an APD, agent or git directory: $PROJECT_DIR" ;;
 esac
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
+for _v in $(compgen -e GIT_); do unset "$_v"; done   # git reads the project, not what the caller says it is
 git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || _die "not a git checkout: $PROJECT_DIR"
 
 # One list of secrets: the guard's own, read from its source. An array ends at a
@@ -74,14 +74,18 @@ trap 'exit 130' INT TERM HUP
 
 RC_PATTERNS=$(printf '%s\n' ${BLOCKED_PATTERNS[@]+"${BLOCKED_PATTERNS[@]}"}) RC_EXTS=$(printf '%s\n' ${SECRET_EXTENSIONS[@]+"${SECRET_EXTENSIONS[@]}"}) \
 python3 -I - "$PROJECT_DIR" "$PIPELINE_DIR" "$APD_MEMORY_DIR" "$PART" "$DEST" "$HEAD_MODE" ${WITH[@]+"${WITH[@]}"} <<'PY'
-import os, re, stat, subprocess, sys
+import os, re, stat, subprocess, sys, unicodedata
 fs = os.fsencode
+# One spelling for names a file system may treat as one: APFS reads U+212A as k
+# and U+017F as s, which an ASCII lower() leaves apart.
+def fold(b): return fs(unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", os.fsdecode(b)).casefold()))
 proj, pipe, mem, part, dest = [fs(a) for a in sys.argv[1:6]]
 head, withs = sys.argv[6] == "1", [fs(a) for a in sys.argv[7:]]
 proj = os.path.realpath(proj)
-closed = [os.path.realpath(pipe).lower(), os.path.realpath(mem).lower()]
-pats = [fs(x).lower() for x in os.environ["RC_PATTERNS"].split("\n") if x]
-exts = {fs(x).lower() for x in os.environ["RC_EXTS"].split("\n") if x}
+closed = [fold(os.path.realpath(pipe)), fold(os.path.realpath(mem))]
+pats = [fold(fs(x)) for x in os.environ["RC_PATTERNS"].split("\n") if x]
+exts = {fold(fs(x)) for x in os.environ["RC_EXTS"].split("\n") if x}
+STATE = (b"/.apd/pipeline/", b"/.apd/memory/", b"/.claude/memory/")   # by name too: from HEAD a file has no place on disk
 TOOL = {b".apd", b".claude", b".codex", b".agents"}
 tree = os.path.join(part, os.urandom(8).hex().encode())   # no link can name it: `../tree/x` would outlive the rename
 os.mkdir(tree)
@@ -96,7 +100,7 @@ def git(*a, **k):
 def unread(e): die("cannot read %s: %s" % (show(fs(e.filename or b"?")), e.strerror))
 def under(p, d): return p == d or p.startswith(d.rstrip(b"/") + b"/")
 
-def secret(rel):   # rel in lower case
+def secret(rel):   # rel folded
     base = rel.rsplit(b"/", 1)[-1]
     if base == b".env" or (base.startswith(b".env.") and base.rsplit(b".", 1)[-1] not in (b"example", b"sample", b"dist", b"template")):
         return True
@@ -127,10 +131,10 @@ def wanted(rel, in_git=False):
     # a file taken from HEAD is where its name says, whatever the disk holds there now
     here = os.path.join(proj, rel) if in_git else os.path.join(physdir(os.path.dirname(rel)), os.path.basename(rel))
     if not under(here, proj): leave("files behind a link out of the project", rel); return False
-    names = [rel.lower(), os.path.relpath(here, proj).lower()]
+    names = [fold(rel), fold(os.path.relpath(here, proj))]
     dirs = {c for n in names for c in n.split(b"/")[:-1]}
     if b".git" in dirs or os.path.basename(names[0]) == b".git": return False
-    if any(under(here.lower(), c) for c in closed) or any(b"/.apd/pipeline/" in b"/" + n for n in names):
+    if any(under(fold(here), c) for c in closed) or any(x in b"/" + n for n in names for x in STATE):
         leave("pipeline state and APD memory", rel); return False
     if any(secret(n) for n in names): leave("secrets", rel); return False
     if TOOL & dirs and rel not in inscope:
@@ -172,7 +176,10 @@ else:
     for rel in top("--cached"): add(rel)
     for rel in top("--others", "--exclude-standard"):
         if rel in inscope: add(rel)
-        elif b"/" not in rel or not TOOL & set(rel.lower().split(b"/")[:-1]): leave("untracked files outside the review scope", rel)
+        elif b"/" not in rel or not TOOL & set(fold(rel).split(b"/")[:-1]): leave("untracked files outside the review scope", rel)
+    # git does not list what it cannot read: a scope file that is there is copied or fails the copy
+    for rel in sorted(inscope):
+        if b".." not in rel.split(b"/"): add(rel)
 
 # A link that leads out of the copy would read, or write, the project itself.
 # Judged on the tree, by the file system; repeated, because a link may go through
@@ -197,7 +204,7 @@ for w in withs:
     if not w or w.startswith(b"/") or b".." in w.split(b"/") or w == b".": die("--with takes a directory inside the project, relative to its root: " + show(w))
     if os.path.islink(full) or not os.path.isdir(full): die("--with is not a directory (a link is not followed): " + show(w))
     if not under(os.path.realpath(full), proj): die("--with leads out of the project: " + show(w))
-    if (TOOL | {b".git"}) & set((w + b"/" + os.path.relpath(os.path.realpath(full), proj)).lower().split(b"/")): die("--with does not take APD, agent or git directories: " + show(w))
+    if (TOOL | {b".git"}) & set(fold(w + b"/" + os.path.relpath(os.path.realpath(full), proj)).split(b"/")): die("--with does not take APD, agent or git directories: " + show(w))
     for d, ds, fl in os.walk(full, onerror=unread):
         ds[:] = [x for x in ds if x != b".git" or os.path.islink(os.path.join(d, x))]
         for n in fl + [x for x in ds if os.path.islink(os.path.join(d, x))]:
