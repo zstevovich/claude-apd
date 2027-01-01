@@ -1,5 +1,27 @@
 # Changelog
 
+## v8.4.0 — 2027-01-01
+
+**The end of a run asks for its resources back.** Cycles left temporary files, test databases, containers and processes behind until the disk or the memory was full. On one developer machine a single session held about 50 GB of temporary files, and 53 of 56 Docker volumes were unused.
+
+- Every agent cleans up before it reports: it stops its processes, removes its containers and databases with their volumes, and deletes its temporary files and copies. Anything the next step needs is named in the report.
+- The orchestrator releases the rest after the commit, checks that it is gone, and says so in one line. This also holds for a run that was rolled back or abandoned (`workflow.md` §4b, flow step 8b).
+- The reminder arrives by itself: after a signed commit the post-commit hook hands the list to the model, and `apd pipeline reset` prints it.
+- Only what the run created. Several sessions share a machine, so `docker … prune`, and `pkill` or `rm` by a general name, are ruled out.
+
+**`apd review-copy` — the copy a review role works on.** Reviewers built their own copy of the code to run and break it, and the guards refused most of the ways they tried (6 of 11 blocks in one measured cycle). Now one command does it: `apd review-copy <new dir in the scratchpad> [--head] [--with <ignored dir>]`. It copies the tracked files and the new files in the review scope, and leaves out secrets, pipeline state, APD memory and files behind a link out of the project. What it cannot read fails the copy instead of shortening it. The three review agents name the command. The guards are unchanged.
+
+**Copied messages are counted once.** Claude Code repeats the same messages in an agent's transcript after a compaction and on each resume, so one pass read 9 messages where there were 3. `apd report models` also counts a resumed reviewer as one pass. Events already in the log keep their old numbers.
+
+**How it reaches a project.** The hook and the command come with the plugin update. `apd init` refreshes unedited agents and `workflow.md` at the next session start, with a backup, and merges into edited ones.
+
+Proof: §168 (13 rows), §169 (29) and §170 (6), run against the old code: the rows for what changed are red there. An independent agent audited `review-copy` twice and its findings are fixed with rows; the last fixes and the cleanup rule were not audited again.
+
+Stated:
+- The cleanup is an instruction and a reminder, not a gate: nothing blocks a run that skips it, and APD deletes nothing itself.
+- No full pipeline run on a real project before the release.
+- A committed draft of a spec or plan is copied like any other tracked file.
+
 ## v8.3.3 — 2027-01-01
 
 **Correction: no setting stops the copied messages.** v8.3.2 said `CLAUDE_CODE_FORWARD_USER_INTENT=0` in `~/.claude/settings.json` turns the copying off. The first real run on v8.3.2, with the switch in place, recorded an adversarial pass that was not blind (2 messages, 28 characters). Measured again in ordinary interactive sessions on Claude Code 2.1.358:
