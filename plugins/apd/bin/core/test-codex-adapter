@@ -22769,12 +22769,14 @@ mkdir "$G168_T/slow"; printf '#!/bin/bash\ncase "$*" in *forwardedIntent*) sleep
 G168_E=$(_mk168 e); ( PATH="$G168_T/slow:$PATH"; _stop168 "$G168_E" adversarial-reviewer "$G168_T/two.jsonl" )
 _c168 "a transcript that is slow to read: ended with the writer — the stop and the served event are on record, only the measurement is missing" \
     'grep -q "|stop|adversarial-reviewer|a168" "$G168_E/.apd/pipeline/.agents" && [ "$(cat "$G168_E.rc")" = 0 ] && _ml168 "$G168_E" | grep -q "|served|" && ! _ml168 "$G168_E" | grep -q user_msgs'
-_c168 "apd report models: two passes measured, one not blind, its counts, and the switch that turns the copying off, with the one settings file it works from" \
-    'printf "%s" "$G168_R" | grep -q "measured for blindness: 2, not blind: 1" && printf "%s" "$G168_R" | grep -q "2 message(s), 12 characters" && printf "%s" "$G168_R" | grep -q "CLAUDE_CODE_FORWARD_USER_INTENT=0 in the env block of ~/.claude/settings.json" && printf "%s" "$G168_R" | grep -q "ignores it in a project"'
+_c168 "apd report models: two passes measured, one not blind, its counts, when Claude Code copies, and no switch promised" \
+    'printf "%s" "$G168_R" | grep -q "measured for blindness: 2, not blind: 1" && printf "%s" "$G168_R" | grep -q "2 message(s), 12 characters" && printf "%s" "$G168_R" | grep -q "in auto mode" && ! printf "%s" "$G168_R" | grep -q "FORWARD_USER_INTENT"'
 G168_R=$( cd "$G168_D" && env -u APD_RUNTIME APD_PROJECT_DIR="$G168_D" bash "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models" --days 0 2>&1 )
 _c168 "… and says nothing of blindness when no pass was measured" '! printf "%s" "$G168_R" | grep -q blindness'
 _c168 "the reviewer template says the copied messages are not to be used, and how to report them" \
     'grep -q "What the user said to the coordinator session" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md" && grep -q "Do NOT use them" "$APD_PLUGIN_ROOT/templates/adversarial-reviewer-template.md"'
+_c168 "the CC guide says not to write intent or suspicions into the session before the adversarial pass has ended" \
+    'grep -q "Keep intent out of the session until the pass has ended" "$REPO_ROOT/skills/apd-pipeline-guide/SKILL.md"'
 _c168 "SPEC records §168; both scripts parse under /bin/bash" \
     'grep -q "Locked by §168" "$REPO_ROOT/docs/SPEC.md" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/track-agent" && /bin/bash -n "$APD_PLUGIN_ROOT/bin/core/pipeline-report-models"'
 rm -rf "$G168_T"

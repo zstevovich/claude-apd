@@ -1,5 +1,23 @@
 # Changelog
 
+## v8.3.3 — 2027-01-01
+
+**Correction: no setting stops the copied messages.** v8.3.2 said `CLAUDE_CODE_FORWARD_USER_INTENT=0` in `~/.claude/settings.json` turns the copying off. The first real run on v8.3.2, with the switch in place, recorded an adversarial pass that was not blind (2 messages, 28 characters). Measured again in ordinary interactive sessions on Claude Code 2.1.358:
+
+- In auto mode, Claude Code copies the messages you typed into every agent with a tool beyond Read, Grep and Glob (Bash, Write and WebFetch each measured), a nested agent included, whatever the main model.
+- It does not in the default permission mode, nor for an agent with only Read, Grep and Glob.
+- The switch at `0` changes nothing there, from the user settings, `--settings` or the process environment. If you added it, it does no harm and can be removed.
+
+The v8.3.2 probes missed it because they ran from inside another Claude session, which Claude Code marks as nested and treats differently.
+
+**What changed.** `apd report models` and SPEC say when the copying happens and promise no switch. The CC pipeline guide has a new rule: intent and suspicions stay out of the session until the adversarial pass has ended, and the orchestrator does not ask for them. The reviewer keeps Bash, because it runs the proofs of its findings; its instruction not to use the copied messages (v8.3.2) stays. No hook, gate or guard changes.
+
+Proof: §168 is 10 rows; the report row and the guide row were red before the change.
+
+Stated:
+- Under auto mode, expect "not blind" for every pass where you typed something in the session. The count says how much reached the reviewer, not that it used it.
+- The likely source is a setting Claude Code receives from its server for auto mode; that is not proven, and it can change without a new version.
+
 ## v8.3.2 — 2027-01-01
 
 The Claude Code hooks are wired the way Claude Code reads them now, and APD measures whether the adversarial pass was blind. Found while comparing APD with Claude Code 2.1.358.
@@ -12,7 +30,7 @@ The Claude Code hooks are wired the way Claude Code reads them now, and APD meas
 
 **Was the adversarial pass blind?** Claude Code (seen from 2.1.351, in some sessions) copies messages of your session into the agents it starts. They arrive in the agent's context, not through a tool, so `guard-spec-blind` cannot see them. At the stop of an adversarial reviewer APD now counts them in the agent's transcript and writes a `blind` event (`user_msgs=`, `user_chars=`, never the words) to `<memory>/pipeline-models.log`, warns above zero, and `apd report models` lists the passes that were not blind. Nothing blocks on it. The adversarial reviewer's definition tells it not to use such text and to report it.
 
-**To turn the copying off**, put `"CLAUDE_CODE_FORWARD_USER_INTENT": "0"` in the `env` block of `~/.claude/settings.json`. Claude Code ignores it in a project's `settings.json` and `settings.local.json` (measured on 2.1.358), so `apd init` cannot do it for you. The variable is undocumented.
+**To turn the copying off** (WRONG, corrected in v8.3.3: the switch does not stop it in auto mode), put `"CLAUDE_CODE_FORWARD_USER_INTENT": "0"` in the `env` block of `~/.claude/settings.json`. Claude Code ignores it in a project's `settings.json` and `settings.local.json` (measured on 2.1.358), so `apd init` cannot do it for you. The variable is undocumented.
 
 **How it reaches a project.** The hooks come with the plugin update. `apd init` refreshes an unedited `adversarial-reviewer.md` at the next session start, with a backup, and merges into an edited one; the text takes effect in the session after that.
 

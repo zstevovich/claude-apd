@@ -144,6 +144,14 @@ What this means for the dispatch you write:
 The blind guard fires ONLY for that role. Builders, the code reviewer, the
 supervisor and you all read the spec normally — blinding them would deadlock.
 
+**Keep intent out of the session until the pass has ended.** In auto mode Claude
+Code copies the messages the user typed in this session into the reviewer's
+context; no APD guard can stop it. From the spec until the adversarial pass has
+ended, do not ask the user for their intent, suspicions or opinion of the code.
+What the task needs is settled before the spec; a remark that can wait belongs
+after the pass. If the user is about to explain one, say so in one line. A
+question only the user can answer is still asked.
+
 ## Adversarial rationale contract
 
 AFTER the adversarial-reviewer dispatch, BEFORE `apd pipeline verifier`, write
